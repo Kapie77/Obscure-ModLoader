@@ -1,0 +1,16 @@
+[package]
+name = "obscure2-modloader"
+version = "1.0.0"
+edition = "2021"
+description = "Loose-file mod loader for Obscure 2 (HVP archive overlay via a dinput8 proxy DLL)"
+
+[lib]
+name = "dinput8"
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
