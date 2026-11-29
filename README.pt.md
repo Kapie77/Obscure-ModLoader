@@ -1,4 +1,4 @@
-# Obscure Mod Loader
+﻿# Obscure Mod Loader
 
 [English](README.md) | **Português**
 
@@ -25,7 +25,7 @@ na pasta do jogo (que funciona como *proxy* do DirectInput8 original).
 
 ### Pelo ZIP do release (não precisa de Rust)
 
-1. Baixe o ZIP em [Releases](../../releases) e extraia em qualquer pasta.
+1. Baixe o ZIP em [Releases](https://github.com/Kapie77/Obscure-ModLoader/releases) e extraia em qualquer pasta.
 2. Rode o `install.ps1` (clique com o botão direito → *Executar com PowerShell*,
    ou pelo terminal):
 
@@ -402,6 +402,7 @@ tools/hvp.py        leitor de .hvp + descompressor LZO1X (list/extract/dump)
 tools/parse_hvp.py  inspeção crua do cabeçalho de um .hvp
 tools/imports.py    dump da tabela de imports de um PE
 tools/exports.py    dump da tabela de exports de um PE
+tools/make_release.ps1  gera o ZIP de release (Windows + Linux)
 ```
 
 Build manual (Windows):
