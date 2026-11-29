@@ -1,4 +1,4 @@
-# Obscure 2 — Mod Loader (loose files in `~mods`)
+# Obscure Mod Loader
 
 **English** | [Português](README.pt.md)
 
@@ -23,20 +23,42 @@ game folder (acting as a proxy for the original DirectInput8).
 
 ## Installation
 
+### From the release ZIP (no Rust needed)
+
+1. Download the ZIP from [Releases](../../releases) and extract it anywhere.
+2. Run `install.ps1` (right-click → *Run with PowerShell*, or in a terminal):
+
 ```powershell
-cd C:\Users\User\Downloads\obscure-modloader-opencode
 .\install.ps1
 ```
 
-The script builds (if needed), copies `dinput8.dll` into the game folder and
-creates the `~mods` folder. To uninstall:
+It copies the ready-made `dist\dinput8.dll` into the game folder and creates
+the `~mods` folder. If the game is not in the default Steam path:
+
+```powershell
+.\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
+```
+
+To uninstall:
 
 ```powershell
 .\uninstall.ps1
 ```
 
-If you prefer to do it by hand: copy
-`target\i686-pc-windows-msvc\release\dinput8.dll` to
+### From the source code (needs Rust)
+
+```powershell
+.\install.ps1
+```
+
+The script builds with `cargo` (target `i686-pc-windows-msvc`), copies the fresh
+`dinput8.dll` into the game folder and creates `~mods`. Use `-SkipBuild` to
+install `dist\dinput8.dll` instead of building.
+
+### By hand
+
+Copy `dist\dinput8.dll` (release ZIP) or
+`target\i686-pc-windows-msvc\release\dinput8.dll` (own build) to
 `...\steamapps\common\Obscure2\` and create a `~mods` folder next to
 `Obscure2.exe`.
 
@@ -51,11 +73,14 @@ exactly the same — Wine loads the `dinput8.dll` from the game folder instead o
 its own.
 
 ```bash
-cd obscure-modloader-opencode
-chmod +x build.sh install.sh uninstall.sh
+cd Obscure-ModLoader
+chmod +x install.sh uninstall.sh build.sh
 ./install.sh            # finds the game automatically (native Steam, Flatpak, Snap, extra libraries)
 # or: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
 ```
+
+> The release ZIP works on Linux too: extract it and run `chmod +x install.sh`
+> before `./install.sh` (the ZIP does not keep the executable bit).
 
 `install.sh`:
 

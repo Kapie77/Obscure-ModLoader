@@ -1,4 +1,4 @@
-# Obscure 2 — Mod Loader (arquivos soltos em `~mods`)
+# Obscure Mod Loader
 
 [English](README.md) | **Português**
 
@@ -23,20 +23,43 @@ na pasta do jogo (que funciona como *proxy* do DirectInput8 original).
 
 ## Instalação
 
+### Pelo ZIP do release (não precisa de Rust)
+
+1. Baixe o ZIP em [Releases](../../releases) e extraia em qualquer pasta.
+2. Rode o `install.ps1` (clique com o botão direito → *Executar com PowerShell*,
+   ou pelo terminal):
+
 ```powershell
-cd C:\Users\User\Downloads\obscure-modloader-opencode
 .\install.ps1
 ```
 
-O script compila (se necessário), copia o `dinput8.dll` para a pasta do jogo e
-cria a pasta `~mods`. Para desinstalar:
+Ele copia a DLL pronta `dist\dinput8.dll` para a pasta do jogo e cria a pasta
+`~mods`. Se o jogo não estiver no caminho padrão da Steam:
+
+```powershell
+.\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
+```
+
+Para desinstalar:
 
 ```powershell
 .\uninstall.ps1
 ```
 
-Se preferir fazer na mão: copie
-`target\i686-pc-windows-msvc\release\dinput8.dll` para
+### Pelo código-fonte (precisa de Rust)
+
+```powershell
+.\install.ps1
+```
+
+O script compila com o `cargo` (target `i686-pc-windows-msvc`), copia a
+`dinput8.dll` recém-compilada para a pasta do jogo e cria a `~mods`. Use
+`-SkipBuild` para instalar a `dist\dinput8.dll` sem compilar.
+
+### Na mão
+
+Copie `dist\dinput8.dll` (ZIP do release) ou
+`target\i686-pc-windows-msvc\release\dinput8.dll` (build própria) para
 `...\steamapps\common\Obscure2\` e crie a pasta `~mods` ao lado do `Obscure2.exe`.
 
 > O jogo já usa `d3d9.dll` (dxwrapper). Não há conflito: o `dinput8.dll` é um
@@ -49,11 +72,14 @@ exatamente a mesma — o Wine carrega o `dinput8.dll` da pasta do jogo no lugar 
 dele.
 
 ```bash
-cd obscure-modloader-opencode
-chmod +x build.sh install.sh uninstall.sh
+cd Obscure-ModLoader
+chmod +x install.sh uninstall.sh build.sh
 ./install.sh            # acha o jogo sozinho (Steam nativa, Flatpak, Snap, libs extras)
 # ou: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
 ```
+
+> O ZIP do release também serve no Linux: extraia e rode `chmod +x install.sh`
+> antes do `./install.sh` (o ZIP não preserva o bit de execução).
 
 O `install.sh`:
 
