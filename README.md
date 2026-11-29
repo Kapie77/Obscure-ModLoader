@@ -1,91 +1,102 @@
-# Obscure 2 — Mod Loader (arquivos soltos em `~mods`)
+# Obscure 2 — Mod Loader (loose files in `~mods`)
 
-Carrega arquivos modificados direto de uma pasta `~mods`, **sem precisar extrair,
-editar e recompactar os `.hvp`**. Cada mod fica na sua própria pasta, com a
-mesma estrutura de arquivos do jogo.
+**English** | [Português](README.pt.md)
 
-Funciona com texturas, fontes, sons, telas e também **vídeos `.bik`** (intros,
-logo, fundo do menu, cenas).
+Loads modified files straight from a `~mods` folder, **without extracting,
+editing and repacking the `.hvp` archives**. Each mod lives in its own folder,
+mirroring the game's file structure.
 
-Nenhum arquivo do jogo é alterado. A única coisa instalada é um `dinput8.dll`
-na pasta do jogo (que funciona como *proxy* do DirectInput8 original).
+It works with textures, fonts, sounds, screens, **`.bik` videos** (intros, logo,
+menu background, cutscenes) and **loose textures** (`.png`/`.tga`/`.bmp`)
+extracted from `.dic`/`.dip` — no need to repack the container.
+
+No game file is modified. The only thing installed is a `dinput8.dll` in the
+game folder (acting as a proxy for the original DirectInput8).
 
 ---
 
-## Instalação
+## Supported Versions
+
+| Game                     | PC     |
+|--------------------------|:------:|
+| Obscure 2                |   ✅   |
+
+## Installation
 
 ```powershell
 cd C:\Users\User\Downloads\obscure-modloader-opencode
 .\install.ps1
 ```
 
-O script compila (se necessário), copia o `dinput8.dll` para a pasta do jogo e
-cria a pasta `~mods`. Para desinstalar:
+The script builds (if needed), copies `dinput8.dll` into the game folder and
+creates the `~mods` folder. To uninstall:
 
 ```powershell
 .\uninstall.ps1
 ```
 
-Se preferir fazer na mão: copie
-`target\i686-pc-windows-msvc\release\dinput8.dll` para
-`...\steamapps\common\Obscure2\` e crie a pasta `~mods` ao lado do `Obscure2.exe`.
+If you prefer to do it by hand: copy
+`target\i686-pc-windows-msvc\release\dinput8.dll` to
+`...\steamapps\common\Obscure2\` and create a `~mods` folder next to
+`Obscure2.exe`.
 
-> O jogo já usa `d3d9.dll` (dxwrapper). Não há conflito: o `dinput8.dll` é um
-> arquivo separado e o dxwrapper está com `EnableDinput8Wrapper = 0`.
+> The game already uses `d3d9.dll` (dxwrapper). There is no conflict:
+> `dinput8.dll` is a separate file and dxwrapper is configured with
+> `EnableDinput8Wrapper = 0`.
 
 ### Linux (Proton/Wine)
 
-O jogo é Windows-only, então no Linux ele roda via **Proton**. A DLL é
-exatamente a mesma — o Wine carrega o `dinput8.dll` da pasta do jogo no lugar do
-dele.
+The game is Windows-only, so on Linux it runs through **Proton**. The DLL is
+exactly the same — Wine loads the `dinput8.dll` from the game folder instead of
+its own.
 
 ```bash
 cd obscure-modloader-opencode
 chmod +x build.sh install.sh uninstall.sh
-./install.sh            # acha o jogo sozinho (Steam nativa, Flatpak, Snap, libs extras)
-# ou: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
+./install.sh            # finds the game automatically (native Steam, Flatpak, Snap, extra libraries)
+# or: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
 ```
 
-O `install.sh`:
+`install.sh`:
 
-- procura `Obscure2` em todas as Steam Libraries (inclusive as listadas no
-  `libraryfolders.vdf`, e nos caminhos do Flatpak/Snap);
-- copia `dist/dinput8.dll` (ou compila/usa a build em `target/`), faz backup do
-  `dinput8.dll` existente e cria `~mods` + `modloader.ini`;
-- no fim, imprime a opção de inicialização que você precisa colar no Steam.
+- searches for `Obscure2` in every Steam Library (including those listed in
+  `libraryfolders.vdf`, and the Flatpak/Snap paths);
+- copies `dist/dinput8.dll` (or builds/uses the build in `target/`), backs up the
+  existing `dinput8.dll` and creates `~mods` + `modloader.ini`;
+- prints the launch option you need to paste into Steam at the end.
 
-**No Steam, adicione nas opções de inicialização do Obscure 2:**
+**In Steam, add this to Obscure 2's launch options:**
 
 ```
 WINEDLLOVERRIDES="dinput8=n,b" %command%
 ```
 
-Sem isso o Proton pode usar a `dinput8` nativa dele e ignorar a nossa. Se você
-não quer compilar nada, use a DLL pronta em `dist/dinput8.dll`
+Without it Proton may use its native `dinput8` and ignore ours. If you don't
+want to build anything, use the ready-made DLL in `dist/dinput8.dll`
 (`./install.sh --dll dist/dinput8.dll`).
 
-Para desinstalar:
+To uninstall:
 
 ```bash
-./uninstall.sh              # mantém a pasta ~mods
+./uninstall.sh              # keeps the ~mods folder
 ./uninstall.sh --remove-mods
 ```
 
-O `modloader.log` fica em `~mods/modloader.log` (dentro da pasta do jogo, que
-no Linux fica na Steam Library). O `~mods` é procurado **sem diferenciar
-maiúsculas**, então `~Mods`/`~MODS` também funcionam — e os nomes reais dos
-arquivos são preservados, o que importa em filesystems case-sensitive.
+`modloader.log` is written to `~mods/modloader.log` (inside the game folder,
+which on Linux lives in the Steam Library). `~mods` is looked up
+**case-insensitively**, so `~Mods`/`~MODS` also work — and the real file names are
+preserved, which matters on case-sensitive filesystems.
 
-> Se o jogo não abrir com a DLL, verifique se o `dxwrapper` está com
-> `EnableDinput8Wrapper = 0` no `dxwrapper.ini` (já vem assim) e se você colou a
-> opção `WINEDLLOVERRIDES` corretamente.
+> If the game does not start with the DLL, check that `dxwrapper` has
+> `EnableDinput8Wrapper = 0` in `dxwrapper.ini` (it already ships that way) and
+> that you pasted the `WINEDLLOVERRIDES` option correctly.
 
 ---
 
-## Como usar
+## How to use
 
-**Cada subpasta de `~mods` é um mod.** Dentro dela você replica a estrutura de
-arquivos do jogo:
+**Every subfolder of `~mods` is one mod.** Inside it you mirror the game's file
+structure:
 
 ```
 Obscure2\
@@ -97,228 +108,286 @@ Obscure2\
     ├─ HD Textures\
     │   ├─ menus\pause_pc.xmc
     │   └─ menus\font_mkabel12.xmc
-    ├─ Meu Mod\
+    ├─ My Mod\
     │   ├─ characters\human.hoe
     │   └─ projects\game.xmc
-    └─ Outro Mod\
+    └─ Another Mod\
         └─ menus\font_nonserif12.xmc
 ```
 
-O caminho interno é exatamente o caminho do arquivo dentro do `.hvp` — é o que
-o `obscure-hvp extract` produz. Se você extraiu o `datapack.hvp` e ficou com uma
-pasta `extracted\menus\...`, `extracted\characters\...`, basta **arrastar essa
-pasta inteira** para dentro de `~mods` que ela já vira um mod.
+The internal path is exactly the file's path inside the `.hvp` — what
+`obscure-hvp extract` produces. If you extracted `datapack.hvp` and got an
+`extracted\menus\...`, `extracted\characters\...` folder, just **drag that whole
+folder** into `~mods` and it becomes a mod.
 
-### Nomes com o `.hvp` (opcional)
+### Names with the `.hvp` (optional)
 
-Se preferir organizar por arquivo de origem, pode incluir o nome do `.hvp` como
-primeiro nível — ele é ignorado na busca:
-
-```
-~mods\Meu Mod\datapack\menus\pause_pc.xmc     ==  ~mods\Meu Mod\menus\pause_pc.xmc
-```
-
-Também funciona com o prefixo `data\` que o motor usa internamente:
+If you prefer to organize by source archive, you can include the `.hvp` name as
+the first level — it is ignored during lookup:
 
 ```
-~mods\Meu Mod\data\menus\pause_pc.xmc         ==  ~mods\Meu Mod\menus\pause_pc.xmc
+~mods\My Mod\datapack\menus\pause_pc.xmc     ==  ~mods\My Mod\menus\pause_pc.xmc
 ```
 
-### Prioridade e conflitos
-
-Os mods são aplicados em **ordem alfabética**, e **o último vence**. Ou seja,
-se dois mods têm o mesmo arquivo, ganha o que vem depois na ordem alfabética:
+The `data\` prefix the engine uses internally also works:
 
 ```
-~mods\01_Base\menus\x.xmc      <- perde
-~mods\02_HD\menus\x.xmc        <- ganha
+~mods\My Mod\data\menus\pause_pc.xmc         ==  ~mods\My Mod\menus\pause_pc.xmc
 ```
 
-Use prefixos numéricos (`01_`, `02_`, …) para controlar a ordem. O
-`modloader.log` mostra a ordem efetiva e avisa quando há conflito:
+### Priority and conflicts
+
+Mods are applied in **alphabetical order**, and **the last one wins**. That is,
+if two mods have the same file, the one later in alphabetical order wins:
 
 ```
-mods      : 2 (2 arquivos) - prioridade de cima para baixo
-  [1] 02_HD                    1 arquivo(s)
-  [2] 01_Base                  1 arquivo(s)
-conflito  : menus\x.xmc  ->  02_HD vence 01_Base
+~mods\01_Base\menus\x.xmc      <- loses
+~mods\02_HD\menus\x.xmc        <- wins
 ```
 
-Para **desativar** um mod sem apagar, renomeie a pasta começando com ponto
-(`.Meu Mod`) — pastas ocultas são ignoradas.
+Use numeric prefixes (`01_`, `02_`, …) to control the order. `modloader.log`
+shows the effective order and warns about conflicts:
 
-### Onde achar o caminho certo
+```
+mods      : 2 (2 files) - priority from top to bottom
+  [1] 02_HD                    1 file(s)
+  [2] 01_Base                  1 file(s)
+conflict  : menus\x.xmc  ->  02_HD beats 01_Base
+```
 
-O jeito mais fácil: ative o `trace` no `modloader.ini`, abra o jogo e veja no
-`modloader.log` exatamente quais caminhos o motor pede:
+To **disable** a mod without deleting it, rename the folder with a leading dot
+(`.My Mod`) — hidden folders are ignored.
+
+### Where to find the right path
+
+The easiest way: enable `trace` in `modloader.ini`, launch the game and look in
+`modloader.log` at exactly which paths the engine requests:
 
 ```
     open: data\menus\font_mkabel12.xmc
 ```
 
-O caminho do mod é esse, sem o `data\` (ou com ele, tanto faz).
+The mod path is that one without `data\` (or with it, either works).
 
 ---
 
 ## `modloader.ini`
 
-Fica em `~mods\modloader.ini` (opcional — sem ele tudo fica ligado).
+Lives at `~mods\modloader.ini` (optional — without it everything stays enabled).
 
 ```ini
-; 0 desliga o mod loader por completo
+; 0 disables the mod loader entirely
 enabled = 1
 
-; 0 não grava o modloader.log
+; 0 does not write modloader.log
 log     = 1
 
-; 1 registra TODOS os arquivos que o jogo abre (útil para descobrir caminhos)
+; 1 logs EVERY file the game opens (useful to discover paths)
 trace   = 0
 
-; 0 desliga só a substituição de vídeos .bik (o resto do mod continua)
+; 0 disables only .bik video replacement (the rest of the mod keeps working)
 videos  = 1
+
+; 0 disables only loose .png/.tga/.bmp textures (the rest of the mod keeps working)
+textures = 1
 ```
 
-O log é gravado em `~mods\modloader.log` (se não for possível escrever ali, cai
-para `%LOCALAPPDATA%\Obscure2ModLoader\modloader.log`).
+The log is written to `~mods\modloader.log` (if it cannot be written there, it
+falls back to `%LOCALAPPDATA%\Obscure2ModLoader\modloader.log`).
 
 ---
 
-## Como editar os arquivos
+## How to edit the files
 
-Fluxo normal:
+Normal flow:
 
-1. **Extrair** o `.hvp` com o [obscure-hvp](https://github.com/YouKnow-sys/obscure-hvp):
+1. **Extract** the `.hvp` with [obscure-hvp](https://github.com/YouKnow-sys/obscure-hvp):
    ```
    obscure-hvp extract datapack.hvp extracted
    ```
-   Ou, para pegar só um arquivo (datapack tem ~885 MB):
+   Or, to grab a single file (datapack is ~885 MB):
    ```
    python tools\hvp.py list    "C:\...\Obscure2\datapack.hvp" "menus/"
    python tools\hvp.py extract "C:\...\Obscure2\datapack.hvp" pause_pc.xmc out\menus\pause_pc.xmc
    ```
-2. **Editar** o arquivo.
-3. **Copiar** para `~mods\<Nome do Mod>\menus\pause_pc.xmc` — pronto, não precisa
-   recompactar.
+2. **Edit** the file.
+3. **Copy** it to `~mods\<Mod Name>\menus\pause_pc.xmc` — done, no repacking
+   needed.
 
-### Texturas (`.dic`, `.dip`, `.hvt`, `.hvi`, `.xbr`)
+### Loose textures (`.png`, `.tga`, `.bmp`) — recommended
 
-Use o *Obscure Texture Tool* para extrair/reconstruir essas texturas e depois
-jogue o `.dic`/`.dip` resultante na pasta do mod.
-
-### Vídeos (`.bik`)
-
-Os vídeos ficam em `kinepack.hvp` (`kines/videospc/...`) e também funcionam:
+The *Obscure Texture Tool* extracts each texture from a `.dic`/`.dip` as
+`<name>.png` inside a folder named after the container. Drop that folder
+straight into `~mods` — no need to rebuild the `.dic`:
 
 ```
-~mods\Meu Mod\kinepack\kines\videospc\menu.bik
-~mods\Meu Mod\kines\videospc\menu.bik        <- também vale (sem o "kinepack\")
+~mods\My Mod\datapack\texpc_pc\font_nonserif12.png
+~mods\My Mod\texpc_pc\font_nonserif12.png            <- also works
+~mods\My Mod\levels\a\a000\lvl_pc\wall.png
 ```
 
-O nome do arquivo é o que importa (`menu.bik`, `mrs.bik`, `en\01_1.bik`, …). Para
-descobrir quais existem:
+Rules:
+
+- the folder name (without extension) is the container: `texpc_pc\` →
+  `texpc_pc.dic`, `levels\a\a000\lvl_pc\` → `levels\a\a000\lvl_pc.dic`;
+- only folders ending in `_pc` (or `texpc`) are treated as texture packages;
+- the file name (without extension) is the texture name inside the container;
+- the image can have any size: it is resized to the original dimensions;
+- only **mip 0** is replaced (the smaller mips stay original), same as the tool
+  does;
+- supported formats: **PNG** (8-bit, including palette/grayscale), **TGA**
+  (24/32 bpp, with or without RLE) and **BMP** (24/32 bpp, uncompressed).
+
+The loader takes the original container from the mod itself (if you also shipped
+a `.dic`/`.dip`) or from the game's `.hvp`, applies the images in memory and
+writes the result to `~mods\.cache\`. The `.hvp` is never modified. The log shows
+every applied texture and the generated file.
+
+If you prefer the old flow, it still works: rebuild the whole `.dic`/`.dip` in
+the tool and drop the finished file into the mod folder.
+
+### Videos (`.bik`)
+
+Videos live in `kinepack.hvp` (`kines/videospc/...`) and also work:
+
+```
+~mods\My Mod\kinepack\kines\videospc\menu.bik
+~mods\My Mod\kines\videospc\menu.bik        <- also works (without "kinepack\")
+```
+
+The file name is what matters (`menu.bik`, `mrs.bik`, `en\01_1.bik`, …). To
+list what exists:
 
 ```
 python tools\hvp.py list "C:\...\Obscure2\kinepack.hvp" "kines/videospc"
 ```
 
-O vídeo precisa ser **Bink 1** (`BIKi`/`BIKb` no começo do arquivo), que é o
-formato do jogo — os `.bik` da versão Wii, por exemplo, funcionam.
+The video must be **Bink 1** (`BIKi`/`BIKb` at the start of the file), which is
+the game's format — the Wii version's `.bik` files, for example, work.
 
 ---
 
-## Como funciona (técnico)
+## How it works (technical)
 
-O `Obscure2.exe` importa **apenas** `DirectInput8Create` de `DINPUT8.dll`, então
-o proxy é trivial e não precisa de `.ini` nem launcher.
+`Obscure2.exe` imports **only** `DirectInput8Create` from `DINPUT8.dll`, so the
+proxy is trivial and needs no `.ini` or launcher.
 
-No carregamento do DLL, o mod loader:
+When the DLL loads, the mod loader:
 
-1. varre `~mods` e monta um índice `caminho interno -> arquivo` (cada subpasta é
-   um mod; conflitos são resolvidos pelo último em ordem alfabética);
-2. instala um *inline hook* de 5 bytes em `CZFile::Open`
+1. scans `~mods` and builds an `internal path -> file` index (each subfolder is
+   one mod; conflicts are resolved by the last one in alphabetical order);
+2. installs a 5-byte *inline hook* at `CZFile::Open`
    (`Obscure2.exe+0x1935E0`, VA `0x005935E0`).
 
-Para cada abertura de leitura (`mode == 1`):
+For every read open (`mode == 1`):
 
-1. o caminho é normalizado para a chave interna (`data\menus\pause_pc.xmc` →
+1. the path is normalized to the internal key (`data\menus\pause_pc.xmc` →
    `menus\pause_pc.xmc`);
-2. se a chave existir no índice, o ponteiro do argumento é trocado pelo caminho
-   absoluto do arquivo do mod;
-3. o motor não acha essa chave na árvore de diretórios dos `.hvp` e cai no
-   *fallback* `_fopen(caminho)`, que abre o arquivo do mod.
+2. if the key exists in the index, the argument pointer is swapped for the
+   absolute path of the mod file;
+3. the engine cannot find that key in the `.hvp` directory tree and falls back
+   to `_fopen(path)`, which opens the mod file.
 
-Tudo é feito com um trampolim + thunk gerados em memória; os bytes originais do
-jogo nunca são gravados em disco. O índice é montado uma vez por execução —
-adicione/remova mods e reinicie o jogo.
+Everything is done with a trampoline + thunk generated in memory; the game's
+original bytes are never written to disk. The index is built once per run —
+add/remove mods and restart the game.
 
-### Hook de vídeo (`.bik`)
+### Video hook (`.bik`)
 
-Vídeo não passa pelo `CZFile::Open`: o motor abre `KINEPACK.HVP`, posiciona o
-arquivo na entrada do vídeo e chama `BinkOpen(handle, 0x804000)`. Por isso o mod
-loader também patcheia a IAT de `binkw32.dll!BinkOpen`:
+Video does not go through `CZFile::Open`: the engine opens `KINEPACK.HVP`, seeks
+to the video entry and calls `BinkOpen(handle, 0x804000)`. That is why the mod
+loader also patches the IAT of `binkw32.dll!BinkOpen`:
 
-1. no início, lê o diretório do `kinepack.hvp` e monta `offset do arquivo ->
-   CRC32 do nome` (é assim que o `.hvp` indexa: CRC32 do nome em minúsculas);
-2. quando o Bink recebe um *handle*, o loader pergunta a posição atual
-   (`SetFilePointer(..., FILE_CURRENT)`) e descobre qual `.bik` é;
-3. se algum mod tiver esse `.bik`, o Bink é chamado com o **caminho** do arquivo
-   do mod (flags de handle removidas) em vez do handle do `.hvp`.
+1. at startup it reads the `kinepack.hvp` directory and builds `file offset ->
+   CRC32 of the name` (that is how the `.hvp` indexes: CRC32 of the lowercase
+   name);
+2. when Bink receives a *handle*, the loader asks for the current position
+   (`SetFilePointer(..., FILE_CURRENT)`) and finds out which `.bik` it is;
+3. if some mod has that `.bik`, Bink is called with the **path** of the mod file
+   (handle flags removed) instead of the `.hvp` handle.
 
-Se nada casar, o handle original é repassado — o vídeo do arquivo toca normal.
-Com `videos = 0` o hook do Bink nem é instalado.
+If nothing matches, the original handle is passed through — the archive's video
+plays normally. With `videos = 0` the Bink hook is not installed at all.
 
-### Compatibilidade
+### Loose textures (`.dic`/`.dip`)
 
-O hook valida o prólogo (`55 8B EC 6A FF`) antes de patch. Se o Steam atualizar
-o `Obscure2.exe` e o endereço mudar, o log mostra:
+The engine opens the container through the normal path (`data\texpc_pc.dic`), so
+no new hook is needed. Before the normal lookup, the loader:
+
+1. checks whether the key is a `.dic`/`.dip` and whether a matching
+   loose-texture folder exists (e.g. `texpc_pc\`);
+2. gets the container bytes: from the mod (if it also shipped the `.dic`) or from
+   the game's `.hvp` (decompressing LZO1X when needed);
+3. walks the container's texture list and, for each loose image with the same
+   name, encodes **mip 0** in the original format (BGRA8, RGB565 or A1R5G5B5),
+   resizing if needed;
+4. writes the resulting container to `~mods\.cache\<crc>.dic` and hands that
+   path to the engine (the `.hvp` lookup fails and `_fopen` opens the cache).
+
+The format is `u32 count` followed, per texture, by name + dimensions + format +
+size/data of each mip. `.dic` is big-endian; `.dip` is little-endian (with an
+extra `u32` at the start). Only mip 0 changes, so the container size is
+preserved.
+
+### Compatibility
+
+The hook validates the prologue (`55 8B EC 6A FF`) before patching. If Steam
+updates `Obscure2.exe` and the address changes, the log shows:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
 ```
 
-e o jogo roda normalmente, só sem mods. Nesse caso é preciso reencontrar a
-função `CZFile::Open` e atualizar `CZFILE_OPEN_VA` em `src/lib.rs`.
+and the game runs normally, just without mods. In that case you need to find the
+`CZFile::Open` function again and update `CZFILE_OPEN_VA` in `src/lib.rs`.
 
 ---
 
-## Limitações
+## Limitations
 
-- Só é possível **substituir** arquivos que o jogo pede. Não é possível
-  adicionar conteúdo novo que o motor não referencie.
-- Arquivos abertos por outros meios (Steam, saves, `options.xml`) não são
-  interceptados.
-- O índice é montado no início da execução: **reinicie o jogo** depois de
-  adicionar ou remover mods.
-- Os vídeos usam a posição do `KINEPACK.HVP` para serem identificados; se um dia
-  o jogo abrir vídeo de outro `.hvp`, o hook precisa ser estendido.
+- You can only **replace** files the game requests. It is not possible to add
+  new content the engine does not reference.
+- Files opened by other means (Steam, saves, `options.xml`) are not intercepted.
+- The index is built at startup: **restart the game** after adding or removing
+  mods.
+- Videos are identified by their position in `KINEPACK.HVP`; if the game ever
+  opens video from another `.hvp`, the hook needs to be extended.
+- Loose textures only replace **mip 0**; the smaller mips stay original (same
+  behavior as the tool). Since the mip 0 size is fixed, the image is resized to
+  the original dimensions.
+- Only folders ending in `_pc` (or `texpc`) are recognized as texture packages.
+  A container with another name must be shipped whole (`.dic`).
+- The rebuilt container is written to `~mods\.cache\` the first time the game
+  opens it; if you edit the image, restart the game (the cache is rewritten).
 
 ---
 
-## Estrutura do projeto
+## Project structure
 
 ```
-src/lib.rs          implementação (varredura dos mods + hook + proxy dinput8)
+src/lib.rs          implementation (mod scan + hooks + dinput8 proxy)
+src/texture.rs      .dic/.dip containers: parse, mip 0, PNG/TGA/BMP, LZO1X
 Cargo.toml
-install.ps1         compila e instala na pasta do jogo (Windows)
-uninstall.ps1       remove o dinput8.dll (Windows)
-build.sh            compila cross para Windows 32-bit (Linux, mingw-w64)
-install.sh          instala numa Steam Library do Linux (Proton)
-uninstall.sh        desinstala no Linux
-dist/dinput8.dll    DLL pronta (não precisa compilar)
-tools/hvp.py        leitor de .hvp + descompressor LZO1X (list/extract/dump)
-tools/parse_hvp.py  inspeção crua do cabeçalho de um .hvp
-tools/imports.py    dump da tabela de imports de um PE
-tools/exports.py    dump da tabela de exports de um PE
+install.ps1         builds and installs into the game folder (Windows)
+uninstall.ps1       removes dinput8.dll (Windows)
+build.sh            cross-compiles for 32-bit Windows (Linux, mingw-w64)
+install.sh          installs into a Linux Steam Library (Proton)
+uninstall.sh        uninstalls on Linux
+dist/dinput8.dll    ready-made DLL (no build needed)
+tools/hvp.py        .hvp reader + LZO1X decompressor (list/extract/dump)
+tools/parse_hvp.py  raw inspection of an .hvp header
+tools/imports.py    PE import table dump
+tools/exports.py    PE export table dump
 ```
 
-Build manual (Windows):
+Manual build (Windows):
 
 ```powershell
 rustup target add i686-pc-windows-msvc
 cargo build --release --target i686-pc-windows-msvc
 ```
 
-Build manual (Linux, cross-compile):
+Manual build (Linux, cross-compile):
 
 ```bash
 sudo apt install mingw-w64

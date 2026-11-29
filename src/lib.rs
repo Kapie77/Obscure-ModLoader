@@ -24,12 +24,20 @@
 //! engine seeks inside `KINEPACK.HVP` and hands Bink a file handle). The
 //! `BinkOpen` import is patched instead and the entry is identified by its
 //! offset in the archive directory.
+//!
+//! Loose textures need no extra hook. Images dropped in a `*_pc` folder (the
+//! layout produced by the Obscure Texture Tool) are baked into the `.dic`/`.dip`
+//! that owns them: the container is read from the mod or from the game archives,
+//! mip 0 of each matching texture is overwritten, and the result is served from
+//! `~mods\.cache`. The archive on disk is never touched.
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+mod texture;
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CStr, CString};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -93,6 +101,9 @@ static BINK_LOGGED: AtomicBool = AtomicBool::new(false);
 static REAL_BINK_OPEN: AtomicUsize = AtomicUsize::new(0);
 /// `videos = 1` in `modloader.ini` (default). 0 disables the Bink hook.
 static VIDEOS_ENABLED: AtomicBool = AtomicBool::new(true);
+/// `textures = 1` in `modloader.ini` (default). 0 disables loose-texture
+/// rebuilding.
+static TEXTURES_ENABLED: AtomicBool = AtomicBool::new(true);
 /// Last failure reason while installing the Bink hook (for `trace` logs).
 static BINK_STATUS: AtomicUsize = AtomicUsize::new(0);
 
@@ -119,8 +130,120 @@ struct ModInfo {
     files: usize,
 }
 
+/// Loose textures that belong to one `.dic`/`.dip` container. The folder name
+/// (e.g. `texpc_pc`) is the container path without its extension.
+struct LooseGroup {
+    /// Lower-case texture name -> loose image file.
+    textures: HashMap<String, PathBuf>,
+}
+
+/// One entry of an `.hvp` directory table.
+#[derive(Clone, Copy)]
+struct ArchiveEntry {
+    crc: u32,
+    kind: u16,
+    /// Uncompressed size (files) or child count (directories).
+    size: u32,
+    /// Data offset (files) or first child index (directories).
+    offset: u32,
+    /// Compressed size (files only).
+    csize: u32,
+}
+
+/// Directory of one `.hvp`, kept in memory so container extraction is cheap.
+struct Archive {
+    path: PathBuf,
+    dir: Vec<u8>,
+}
+
+impl Archive {
+    fn open(path: PathBuf) -> Option<Archive> {
+        let mut file = std::fs::File::open(&path).ok()?;
+        // Header: magic `\0\0\x04\0`, zero, entry count, directory CRC.
+        let mut header = [0u8; 16];
+        file.read_exact(&mut header).ok()?;
+        if &header[0..4] != b"\x00\x00\x04\x00" {
+            return None;
+        }
+        let count = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;
+        let count = count.min(1 << 20); // corrupt-header guard
+        let mut dir = vec![0u8; count * 24];
+        file.read_exact(&mut dir).ok()?;
+        Some(Archive { path, dir })
+    }
+
+    fn entry(&self, index: usize) -> Option<ArchiveEntry> {
+        let e = self.dir.get(index * 24..index * 24 + 24)?;
+        let kind = u16::from_le_bytes([e[4], e[5]]);
+        let word12 = u32::from_le_bytes([e[12], e[13], e[14], e[15]]);
+        let word16 = u32::from_le_bytes([e[16], e[17], e[18], e[19]]);
+        let word20 = u32::from_le_bytes([e[20], e[21], e[22], e[23]]);
+        // Directories reuse +16/+20 as child count / first child index; files
+        // use +12/+16/+20 as uncompressed size / data offset / compressed size.
+        let (size, offset) = if kind == 4 {
+            (word16, word20)
+        } else {
+            (word12, word16)
+        };
+        Some(ArchiveEntry {
+            crc: u32::from_le_bytes([e[0], e[1], e[2], e[3]]),
+            kind,
+            size,
+            offset,
+            csize: word20,
+        })
+    }
+
+    /// Walk the directory tree by lower-case path components. Entry 0 is the
+    /// root directory; each directory stores its children as a flat range.
+    fn lookup(&self, components: &[&str]) -> Option<ArchiveEntry> {
+        let total = self.dir.len() / 24;
+        let mut dir = 0usize;
+        for (depth, component) in components.iter().enumerate() {
+            let parent = self.entry(dir)?;
+            if parent.kind != 4 {
+                return None;
+            }
+            let start = parent.offset as usize;
+            let end = start.saturating_add(parent.size as usize).min(total);
+            let want = crc32(component.as_bytes());
+            let mut found = None;
+            for child in start..end {
+                let e = self.entry(child)?;
+                if e.crc == want {
+                    found = Some((child, e));
+                    break;
+                }
+            }
+            let (child, e) = found?;
+            if depth + 1 == components.len() {
+                return if e.kind == 4 { None } else { Some(e) };
+            }
+            if e.kind != 4 {
+                return None;
+            }
+            dir = child;
+        }
+        None
+    }
+}
+
+fn read_archive_entry(path: &Path, entry: &ArchiveEntry) -> Option<Vec<u8>> {
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(entry.offset as u64)).ok()?;
+    let mut raw = vec![0u8; entry.csize as usize];
+    file.read_exact(&mut raw).ok()?;
+    if entry.kind == 1 {
+        // LZO1X-compressed (datapack.hvp stores most files this way).
+        texture::lzo1x_decompress(&raw, entry.size as usize)
+    } else {
+        Some(raw)
+    }
+}
+
 struct Ctx {
     mods_dir: PathBuf,
+    game_dir: PathBuf,
     /// Sorted alphabetically; the last entry has the highest priority.
     mods: Vec<ModInfo>,
     /// Lower-case relative path (backslashes) -> file.
@@ -130,6 +253,14 @@ struct Ctx {
     video_offsets: HashMap<u32, u32>,
     /// CRC32 of a modded `.bik` basename -> (archive key, absolute path).
     video_mods: HashMap<u32, (String, CString)>,
+    /// Container folder (`texpc_pc`, `levels\a\a000\lvl_pc`, ...) -> loose
+    /// textures that should be baked into it on first open.
+    loose: HashMap<String, LooseGroup>,
+    /// Container key -> rebuilt file handed to the engine.
+    rebuilt: HashMap<String, CString>,
+    /// Lazily loaded `.hvp` directories (base containers come from here when a
+    /// mod ships only loose images).
+    archives: Option<Vec<Archive>>,
     /// Lower-case game directory with a trailing separator, backslashes.
     game_prefix: String,
     /// Same, but without the drive letter.
@@ -159,6 +290,7 @@ impl Ctx {
         let mut want_log = true;
         let mut trace = false;
         let mut videos = true;
+        let mut textures = true;
         let ini_path =
             find_child(&mods_dir, "modloader.ini").unwrap_or_else(|| mods_dir.join("modloader.ini"));
         if let Ok(text) = std::fs::read_to_string(&ini_path) {
@@ -173,6 +305,7 @@ impl Ctx {
                     "log" => want_log = !matches!(v, "0" | "false" | "no" | "off"),
                     "trace" => trace = !matches!(v, "0" | "false" | "no" | "off"),
                     "videos" => videos = !matches!(v, "0" | "false" | "no" | "off"),
+                    "textures" => textures = !matches!(v, "0" | "false" | "no" | "off"),
                     _ => {}
                 }
             }
@@ -186,14 +319,20 @@ impl Ctx {
         let (mods, index, conflicts) = scan_mods(&mods_dir);
         let video_offsets = read_video_offsets(&game_dir);
         let video_mods = collect_video_mods(&index);
+        let loose = collect_loose(&index);
         VIDEOS_ENABLED.store(videos, Ordering::Relaxed);
+        TEXTURES_ENABLED.store(textures, Ordering::Relaxed);
 
         let mut ctx = Ctx {
             mods_dir,
+            game_dir,
             mods,
             index,
             video_offsets,
             video_mods,
+            loose,
+            rebuilt: HashMap::new(),
+            archives: None,
             game_prefix,
             game_prefix_nodrive,
             seen: HashSet::new(),
@@ -234,6 +373,26 @@ impl Ctx {
         }
         for c in conflicts {
             lines.push(format!("conflito  : {c}"));
+        }
+        if !ctx.loose.is_empty() {
+            let loose_files: usize = ctx.loose.values().map(|g| g.textures.len()).sum();
+            if TEXTURES_ENABLED.load(Ordering::Relaxed) {
+                lines.push(format!(
+                    "texturas  : {} pacote(s) com {} imagem(ns) solta(s)",
+                    ctx.loose.len(),
+                    loose_files
+                ));
+                let mut names: Vec<&String> = ctx.loose.keys().collect();
+                names.sort();
+                for name in names {
+                    let group = &ctx.loose[name];
+                    lines.push(format!("  {name}: {} textura(s)", group.textures.len()));
+                }
+            } else {
+                lines.push(format!(
+                    "texturas  : desativadas (textures = 0) - {loose_files} imagem(ns) ignorada(s)"
+                ));
+            }
         }
         lines.push(format!(
             "videos    : {} entrada(s) no kinepack.hvp, {} .bik de mod(s)",
@@ -306,6 +465,168 @@ impl Ctx {
             }
         }
         Some(found)
+    }
+
+    /// Lazily open every `.hvp` in the game folder. Used only when a mod ships
+    /// loose textures but not the container they belong to.
+    fn ensure_archives(&mut self) {
+        if self.archives.is_some() {
+            return;
+        }
+        let mut list = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&self.game_dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if !matches!(entry.file_type(), Ok(t) if t.is_file()) {
+                    continue;
+                }
+                let is_hvp = path
+                    .extension()
+                    .map(|e| e.eq_ignore_ascii_case("hvp"))
+                    .unwrap_or(false);
+                if is_hvp {
+                    if let Some(a) = Archive::open(path) {
+                        list.push(a);
+                    }
+                }
+            }
+        }
+        self.archives = Some(list);
+    }
+
+    /// Find a container inside the game archives. The engine prefixes paths
+    /// with `data\`; archives store them without it.
+    fn find_in_archives(&mut self, key: &str) -> Option<(PathBuf, ArchiveEntry)> {
+        self.ensure_archives();
+        let rel = key.strip_prefix("data\\").unwrap_or(key);
+        let components: Vec<&str> = rel.split('\\').filter(|s| !s.is_empty()).collect();
+        if components.is_empty() {
+            return None;
+        }
+        let archives = self.archives.as_ref()?;
+        for archive in archives {
+            if let Some(entry) = archive.lookup(&components) {
+                return Some((archive.path.clone(), entry));
+            }
+        }
+        None
+    }
+
+    /// Rebuild the `.dic`/`.dip` that owns a loose-texture folder and return
+    /// the path the engine should open. `None` means "no loose texture for this
+    /// container" and the caller falls back to the normal resolution.
+    ///
+    /// The returned pointer belongs to the `CString` stored in `self.rebuilt`,
+    /// so it stays valid for the rest of the process.
+    fn build_loose(&mut self, key: &str) -> Option<*const u8> {
+        let ckey = key.strip_prefix("data\\").unwrap_or(key);
+        let big_endian = if ckey.ends_with(".dic") {
+            true
+        } else if ckey.ends_with(".dip") {
+            false
+        } else {
+            return None;
+        };
+        if let Some(path) = self.rebuilt.get(ckey) {
+            return Some(path.as_ptr() as *const u8);
+        }
+
+        let folder = ckey.rsplit_once('.').map(|(a, _)| a).unwrap_or(ckey);
+        // Clone the list so the borrow on `self.loose` ends before we touch the
+        // archives or the cache below.
+        let textures: Vec<(String, PathBuf)> = {
+            let group = self.loose.get(folder)?;
+            group
+                .textures
+                .iter()
+                .map(|(name, path)| (name.clone(), path.clone()))
+                .collect()
+        };
+
+        // Base container: the mod's own file wins, otherwise pull the original
+        // out of the game archives.
+        let own = self
+            .index
+            .get(ckey)
+            .or_else(|| self.index.get(&format!("data\\{ckey}")))
+            .map(|entry| entry.path.clone());
+        let base = if let Some(path) = own {
+            std::fs::read(&path).ok()?
+        } else {
+            let (path, entry) = self.find_in_archives(ckey)?;
+            read_archive_entry(&path, &entry)?
+        };
+
+        let mut data = base;
+        let container = texture::parse(&data, big_endian)?;
+        let mut applied: Vec<String> = Vec::new();
+        let mut skipped: Vec<String> = Vec::new();
+        for (name, path) in &textures {
+            let Some(tex) = container.textures.iter().find(|t| &t.name == name) else {
+                skipped.push(format!("{name} (nao existe no container)"));
+                continue;
+            };
+            let Some(image) = texture::load_image(path) else {
+                skipped.push(format!("{name} (imagem ilegivel)"));
+                continue;
+            };
+            let Some(encoded) = texture::encode(&image, tex.width, tex.height, tex.fmt) else {
+                skipped.push(format!("{name} (formato {} nao suportado)", tex.fmt));
+                continue;
+            };
+            if encoded.len() != tex.mip0_size {
+                skipped.push(format!(
+                    "{name} (tamanho {} != {})",
+                    encoded.len(),
+                    tex.mip0_size
+                ));
+                continue;
+            }
+            let start = tex.mip0_offset;
+            let end = start + tex.mip0_size;
+            let Some(dst) = data.get_mut(start..end) else {
+                skipped.push(format!("{name} (fora do arquivo)"));
+                continue;
+            };
+            dst.copy_from_slice(&encoded);
+            applied.push(name.clone());
+        }
+
+        if applied.is_empty() {
+            for msg in skipped {
+                self.log_line(format!("textura   : ignorada {msg}"));
+            }
+            return None;
+        }
+
+        // Serve the rebuilt container from a cache file; `CZFile::Open` needs a
+        // real path on disk. `.cache` starts with a dot, so it is never scanned
+        // as a mod.
+        let cache_dir = self.mods_dir.join(".cache");
+        if std::fs::create_dir_all(&cache_dir).is_err() {
+            return None;
+        }
+        let ext = if big_endian { "dic" } else { "dip" };
+        let out_path = cache_dir.join(format!("{:08x}.{ext}", crc32(ckey.as_bytes())));
+        if std::fs::write(&out_path, &data).is_err() {
+            return None;
+        }
+        let path = CString::new(out_path.to_string_lossy().into_owned()).ok()?;
+        self.rebuilt.insert(ckey.to_string(), path);
+
+        let shown = out_path.display().to_string();
+        self.log_line(format!(
+            "textura   : {ckey}  <-  {} textura(s) solta(s)",
+            applied.len()
+        ));
+        for name in &applied {
+            self.log_line(format!("            {name}"));
+        }
+        for msg in skipped {
+            self.log_line(format!("            ignorada {msg}"));
+        }
+        self.log_line(format!("            gerado {shown}"));
+        Some(self.rebuilt.get(ckey)?.as_ptr() as *const u8)
     }
 }
 
@@ -526,6 +847,48 @@ fn collect_video_mods(index: &HashMap<String, ModFile>) -> HashMap<u32, (String,
         if let Ok(narrow) = CString::new(entry.path.to_string_lossy().into_owned()) {
             out.insert(crc32(base.as_bytes()), (rel.to_string(), narrow));
         }
+    }
+    out
+}
+
+/// Group loose images by the container folder that owns them. The folder name
+/// is the container path without its extension: `texpc_pc\font.png` belongs to
+/// `texpc_pc.dic`, `levels\a\a000\lvl_pc\x.png` to `levels\a\a000\lvl_pc.dic`.
+fn collect_loose(index: &HashMap<String, ModFile>) -> HashMap<String, LooseGroup> {
+    let mut out: HashMap<String, LooseGroup> = HashMap::new();
+    for (key, entry) in index {
+        // The same file is indexed with and without its archive folder; use the
+        // stripped form only. Accept the engine's `data\` prefix too.
+        let mut rel = key.as_str();
+        loop {
+            match rel.split_once('\\') {
+                Some((first, rest)) if first == "data" || ARCHIVE_DIRS.contains(&first) => {
+                    rel = rest;
+                }
+                _ => break,
+            }
+        }
+        let Some((folder, file)) = rel.rsplit_once('\\') else {
+            continue;
+        };
+        let ext = file.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+        if !matches!(ext, "png" | "tga" | "bmp") {
+            continue;
+        }
+        // Only `*_pc` / `texpc` folders are texture packages.
+        let leaf = folder.rsplit('\\').next().unwrap_or(folder);
+        if !(leaf.ends_with("_pc") || leaf == "texpc") {
+            continue;
+        }
+        let Some((stem, _)) = file.rsplit_once('.') else {
+            continue;
+        };
+        out.entry(folder.to_string())
+            .or_insert_with(|| LooseGroup {
+                textures: HashMap::new(),
+            })
+            .textures
+            .insert(stem.to_string(), entry.path.clone());
     }
     out
 }
@@ -976,6 +1339,14 @@ unsafe extern "C" fn redirect(path: *const u8, mode: i32) -> *const u8 {
     let Some(key) = normalize_key(raw, &ctx) else {
         return path;
     };
+
+    // Loose textures are baked into a rebuilt `.dic`/`.dip` before the normal
+    // lookup, so a mod can ship both a container and individual images.
+    if TEXTURES_ENABLED.load(Ordering::Relaxed) {
+        if let Some(found) = ctx.build_loose(&key) {
+            return found;
+        }
+    }
 
     if let Some(found) = ctx.resolve(&key) {
         return found.narrow.as_ptr() as *const u8;

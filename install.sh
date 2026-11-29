@@ -184,6 +184,7 @@ enabled = 1
 log     = 1
 trace   = 0
 videos  = 1
+textures = 1
 EOF
 fi
 

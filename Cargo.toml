@@ -8,8 +8,13 @@ description = "Loose-file mod loader for Obscure 2 (HVP archive overlay via a di
 name = "dinput8"
 crate-type = ["cdylib"]
 
+[dependencies]
+# Pure-Rust PNG decoder, used to turn loose texture files into the engine's
+# native mip-0 data. TGA/BMP are handled by hand in `texture.rs`.
+png = "0.18"
+
 [profile.release]
-panic = "abort"
+panic = "unwind"
 opt-level = "s"
 lto = true
 codegen-units = 1
