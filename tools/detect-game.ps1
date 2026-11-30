@@ -1,17 +1,17 @@
-# Localiza a pasta do Obscure 2 nas Steam Libraries (Windows).
+# Finds the Obscure 2 folder in the Steam libraries (Windows).
 #
-# Uso:
+# Usage:
 #   . "$PSScriptRoot\detect-game.ps1"
-#   $game = Find-Obscure2      # $null se nao encontrar
+#   $game = Find-Obscure2      # $null when not found
 #
-# Le o caminho do Steam no registro, as bibliotecas extras do
-# libraryfolders.vdf e confere se existe Obscure2.exe em cada uma.
+# Reads the Steam path from the registry and the extra libraries from
+# libraryfolders.vdf, then checks each one for Obscure2.exe.
 function Find-Obscure2 {
     [CmdletBinding()]
     param()
 
-    # Devolve o caminho com as maiusculas/minusculas reais do disco (o registro
-    # do Steam costuma gravar tudo em minusculas).
+    # Returns the path with the real casing from disk (the Steam registry
+    # usually stores everything in lowercase).
     function Resolve-PathCase([string]$path) {
         $full = [System.IO.Path]::GetFullPath($path)
         $root = [System.IO.Path]::GetPathRoot($full)

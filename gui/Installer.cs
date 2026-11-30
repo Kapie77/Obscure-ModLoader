@@ -1,0 +1,1090 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace ObscureModLoader
+{
+    internal static class Program
+    {
+        public const string Version = "v1.0.0";
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            bool install = false;
+            bool uninstall = false;
+            bool removeMods = false;
+            string gamePath = null;
+            string resultFile = null;
+            string screenshot = null;
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--install") install = true;
+                else if (a == "--uninstall") uninstall = true;
+                else if (a == "--remove-mods") removeMods = true;
+                else if (a == "--game-path" && i + 1 < args.Length) gamePath = args[++i];
+                else if (a.StartsWith("--game-path=")) gamePath = a.Substring(12);
+                else if (a == "--result" && i + 1 < args.Length) resultFile = args[++i];
+                else if (a.StartsWith("--result=")) resultFile = a.Substring(9);
+                else if (a == "--screenshot" && i + 1 < args.Length) screenshot = args[++i];
+                else if (a.StartsWith("--screenshot=")) screenshot = a.Substring(13);
+            }
+
+            if (install || uninstall)
+                return RunHeadless(install, gamePath, removeMods, resultFile);
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            SetProcessDPIAware();
+
+            Application.Run(new InstallerForm(gamePath, screenshot));
+            return 0;
+        }
+
+        private static int RunHeadless(bool install, string gamePath, bool removeMods, string resultFile)
+        {
+            StringBuilder log = new StringBuilder();
+            int code = 0;
+            try
+            {
+                string game = gamePath;
+                if (string.IsNullOrEmpty(game)) game = GameLocator.Find();
+                if (string.IsNullOrEmpty(game))
+                    throw new Exception("Could not find the Obscure 2 folder. Use --game-path to point to it.");
+                if (install) Installer.Install(game, log);
+                else Installer.Uninstall(game, removeMods, log);
+            }
+            catch (Exception ex)
+            {
+                code = 1;
+                log.AppendLine("ERROR: " + ex.Message);
+            }
+
+            string text = log.ToString().TrimEnd();
+            try { Console.WriteLine(text); } catch { }
+            if (!string.IsNullOrEmpty(resultFile))
+            {
+                try { File.WriteAllText(resultFile, text, new UTF8Encoding(false)); } catch { }
+            }
+            return code;
+        }
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        public static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    }
+
+    // -----------------------------------------------------------------------
+    // Game detection (Steam registry + libraryfolders.vdf)
+    // -----------------------------------------------------------------------
+    internal static class GameLocator
+    {
+        public static string Find()
+        {
+            List<string> roots = new List<string>();
+            AddRegistry(roots, Registry.CurrentUser, @"Software\Valve\Steam", "SteamPath");
+            AddRegistry(roots, Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath");
+            AddRegistry(roots, Registry.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath");
+
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(pf86)) roots.Add(Path.Combine(pf86, "Steam"));
+            if (!string.IsNullOrEmpty(pf)) roots.Add(Path.Combine(pf, "Steam"));
+
+            List<string> libraries = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string rawRoot in roots)
+            {
+                string root = NormalizeDir(rawRoot);
+                if (root == null || !seen.Add(root)) continue;
+                if (Directory.Exists(Path.Combine(root, "steamapps")))
+                    libraries.Add(ResolvePathCase(root));
+
+                string vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
+                if (!File.Exists(vdf)) continue;
+                try
+                {
+                    string text = File.ReadAllText(vdf);
+                    foreach (Match m in Regex.Matches(text, "\"path\"\\s+\"([^\"]+)\""))
+                        AddLibrary(libraries, seen, UnescapeVdf(m.Groups[1].Value));
+                    foreach (Match m in Regex.Matches(text, "^\\s*\"\\d+\"\\s+\"([^\"]+)\"", RegexOptions.Multiline))
+                        AddLibrary(libraries, seen, UnescapeVdf(m.Groups[1].Value));
+                }
+                catch { }
+            }
+
+            foreach (string lib in libraries)
+            {
+                string found = SearchCommon(Path.Combine(lib, "steamapps", "common"));
+                if (found != null) return found;
+            }
+
+            if (!string.IsNullOrEmpty(pf86))
+            {
+                string found = SearchCommon(Path.Combine(pf86, "Steam", "steamapps", "common"));
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static void AddLibrary(List<string> libraries, HashSet<string> seen, string path)
+        {
+            string lib = NormalizeDir(path);
+            if (lib == null || !seen.Add(lib)) return;
+            if (Directory.Exists(Path.Combine(lib, "steamapps")))
+                libraries.Add(ResolvePathCase(lib));
+        }
+
+        private static void AddRegistry(List<string> roots, RegistryKey key, string sub, string name)
+        {
+            try
+            {
+                using (RegistryKey k = key.OpenSubKey(sub))
+                {
+                    if (k == null) return;
+                    object value = k.GetValue(name);
+                    if (value != null) roots.Add(value.ToString());
+                }
+            }
+            catch { }
+        }
+
+        private static string SearchCommon(string common)
+        {
+            try
+            {
+                if (!Directory.Exists(common)) return null;
+                foreach (string dir in Directory.GetDirectories(common))
+                {
+                    if (!string.Equals(Path.GetFileName(dir), "Obscure2", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Installer.IsGameDir(dir)) return ResolvePathCase(dir);
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // Restores the real casing of every path segment (Steam stores the
+        // registry path in lowercase, which looks odd in the window).
+        private static string ResolvePathCase(string path)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path);
+                if (full.Length >= 2 && full[1] == ':')
+                    full = char.ToUpperInvariant(full[0]) + full.Substring(1);
+
+                string root = Path.GetPathRoot(full);
+                string current = root;
+                foreach (string part in full.Substring(root.Length).Split(new char[] { '\\' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string match = null;
+                    foreach (string dir in Directory.GetDirectories(current))
+                    {
+                        if (string.Equals(Path.GetFileName(dir), part, StringComparison.OrdinalIgnoreCase))
+                        {
+                            match = dir;
+                            break;
+                        }
+                    }
+                    if (match == null) return full;
+                    current = match;
+                }
+                return current;
+            }
+            catch { return path; }
+        }
+
+        private static string UnescapeVdf(string value)
+        {
+            return value.Replace("\\\\", "\\");
+        }
+
+        private static string NormalizeDir(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            string p = path.Trim().Trim('"').Replace('/', '\\');
+            while (p.Length > 3 && p.EndsWith("\\")) p = p.Substring(0, p.Length - 1);
+            return p;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Install / uninstall core (shared by GUI and command line)
+    // -----------------------------------------------------------------------
+    internal static class Installer
+    {
+        private const string IniText =
+            "; Obscure 2 Mod Loader\r\n" +
+            "enabled  = 1\r\n" +
+            "log      = 1\r\n" +
+            "trace    = 0\r\n" +
+            "videos   = 1\r\n" +
+            "textures = 1\r\n";
+
+        public static bool IsGameDir(string dir)
+        {
+            return FindFile(dir, "Obscure2.exe") != null;
+        }
+
+        public static string FindFile(string dir, string name)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir))
+                {
+                    if (string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase)) return f;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static string FindDir(string dir, string name)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            try
+            {
+                foreach (string d in Directory.GetDirectories(dir))
+                {
+                    if (string.Equals(Path.GetFileName(d), name, StringComparison.OrdinalIgnoreCase)) return d;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static bool IsGameRunning()
+        {
+            try
+            {
+                return Process.GetProcessesByName("Obscure2").Length > 0;
+            }
+            catch { return false; }
+        }
+
+        public static bool CanWrite(string dir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+                string probe = Path.Combine(dir, ".obscure-ml-" + Guid.NewGuid().ToString("N") + ".tmp");
+                using (FileStream fs = File.Create(probe)) { fs.WriteByte(0); }
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static string FindLoaderDll()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] candidates = new string[]
+            {
+                Path.Combine(dir, "dinput8.dll"),
+                Path.Combine(dir, "dist", "dinput8.dll")
+            };
+            foreach (string c in candidates)
+                if (File.Exists(c)) return c;
+
+            DirectoryInfo parent = Directory.GetParent(dir.TrimEnd('\\'));
+            if (parent != null)
+            {
+                string p = Path.Combine(parent.FullName, "dist", "dinput8.dll");
+                if (File.Exists(p)) return p;
+            }
+            throw new Exception("dinput8.dll was not found next to ObscureModLoader.exe (expected in dist\\dinput8.dll).");
+        }
+
+        public static void Install(string game, StringBuilder log)
+        {
+            game = TrimDir(game);
+            if (!IsGameDir(game))
+                throw new Exception("Obscure2.exe was not found in \"" + game + "\".");
+            if (IsGameRunning())
+                throw new Exception("Obscure 2 is running. Close the game before installing.");
+
+            string dll = FindLoaderDll();
+            string target = FindFile(game, "dinput8.dll");
+            if (target == null) target = Path.Combine(game, "dinput8.dll");
+
+            bool skipCopy = string.Equals(Path.GetFullPath(dll), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase);
+            if (File.Exists(target) && !skipCopy && !FilesEqual(dll, target))
+            {
+                string backup = target + ".bak";
+                File.Copy(target, backup, true);
+                log.AppendLine("Backup: " + backup);
+            }
+            if (!skipCopy)
+            {
+                File.Copy(dll, target, true);
+                log.AppendLine("DLL:    " + target);
+            }
+            else
+            {
+                log.AppendLine("DLL:    " + target + " (already in place)");
+            }
+
+            string mods = FindDir(game, "~mods");
+            if (mods == null)
+            {
+                mods = Path.Combine(game, "~mods");
+                Directory.CreateDirectory(mods);
+            }
+            log.AppendLine("Mods:   " + mods);
+
+            string ini = FindFile(mods, "modloader.ini");
+            if (ini == null)
+            {
+                ini = Path.Combine(mods, "modloader.ini");
+                File.WriteAllText(ini, IniText, new UTF8Encoding(false));
+                log.AppendLine("Config: " + ini);
+            }
+
+            log.AppendLine();
+            log.AppendLine("Installed successfully.");
+            log.AppendLine("Each subfolder of the ~mods folder is a mod. Restart the game");
+            log.AppendLine("after adding or removing mods.");
+        }
+
+        public static void Uninstall(string game, bool removeMods, StringBuilder log)
+        {
+            game = TrimDir(game);
+            if (!IsGameDir(game))
+                throw new Exception("Obscure2.exe was not found in \"" + game + "\".");
+            if (IsGameRunning())
+                throw new Exception("Obscure 2 is running. Close the game before uninstalling.");
+
+            string dll = FindFile(game, "dinput8.dll");
+            string backup = Path.Combine(game, "dinput8.dll.bak");
+            if (dll != null)
+            {
+                File.Delete(dll);
+                log.AppendLine("Removed: " + dll);
+                if (File.Exists(backup))
+                {
+                    File.Move(backup, dll);
+                    log.AppendLine("Restored backup: " + dll);
+                }
+            }
+            else
+            {
+                log.AppendLine("dinput8.dll was not installed (nothing to remove).");
+                if (File.Exists(backup))
+                {
+                    string restored = Path.Combine(game, "dinput8.dll");
+                    File.Move(backup, restored);
+                    log.AppendLine("Restored backup: " + restored);
+                }
+            }
+
+            string mods = FindDir(game, "~mods");
+            if (mods == null)
+            {
+                log.AppendLine("The ~mods folder does not exist.");
+            }
+            else if (removeMods)
+            {
+                Directory.Delete(mods, true);
+                log.AppendLine("Removed: " + mods);
+            }
+            else
+            {
+                log.AppendLine("Kept:    " + mods + " (your mods are safe)");
+            }
+
+            log.AppendLine();
+            log.AppendLine("Uninstalled.");
+        }
+
+        public static string TrimDir(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return dir;
+            string d = dir.Trim().Trim('"');
+            while (d.Length > 3 && d.EndsWith("\\")) d = d.Substring(0, d.Length - 1);
+            return d;
+        }
+
+        private static bool FilesEqual(string a, string b)
+        {
+            try
+            {
+                FileInfo fa = new FileInfo(a);
+                FileInfo fb = new FileInfo(b);
+                if (fa.Length != fb.Length) return false;
+                byte[] ba = File.ReadAllBytes(a);
+                byte[] bb = File.ReadAllBytes(b);
+                for (int i = 0; i < ba.Length; i++)
+                    if (ba[i] != bb[i]) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // GUI
+    // -----------------------------------------------------------------------
+    internal sealed class InstallerForm : Form
+    {
+        private readonly double scale;
+        private readonly Color colBg = Color.FromArgb(255, 8, 9, 11);
+        private readonly Color colText = Color.FromArgb(255, 236, 236, 238);
+        private readonly Color colMuted = Color.FromArgb(255, 146, 150, 154);
+        private readonly Color colDim = Color.FromArgb(255, 104, 108, 112);
+        private readonly Color colAccent = Color.FromArgb(255, 168, 30, 34);
+        private readonly Color colAccent2 = Color.FromArgb(255, 198, 48, 46);
+        private readonly Color colAccentDk = Color.FromArgb(255, 128, 22, 26);
+        private readonly Color colGold = Color.FromArgb(255, 198, 164, 104);
+        private readonly Color colOk = Color.FromArgb(255, 122, 200, 140);
+        private readonly Color colErr = Color.FromArgb(255, 222, 96, 92);
+        private readonly Color colField = Color.FromArgb(255, 13, 15, 17);
+        private readonly Color colBorder = Color.FromArgb(255, 38, 42, 46);
+        private readonly Color colGhost = Color.FromArgb(255, 22, 24, 27);
+        private readonly Color colGhostHov = Color.FromArgb(255, 34, 37, 41);
+        private readonly Color colLogBg = Color.FromArgb(255, 7, 8, 10);
+
+        private readonly Font fontTitle;
+        private readonly Font fontSubtitle;
+        private readonly Font fontTag;
+        private readonly Font fontLabel;
+        private readonly Font fontStatus;
+        private readonly Font fontButton;
+        private readonly Font fontField;
+        private readonly Font fontSmall;
+        private readonly Font fontLog;
+        private readonly Font fontVersion;
+
+        private Bitmap background;
+
+        private readonly TextBox txtPath;
+        private readonly TextBox txtLog;
+        private readonly Button btnBrowse;
+        private readonly Button btnInstall;
+        private readonly Button btnUninstall;
+        private readonly Button btnMods;
+        private readonly CheckBox chkRemove;
+
+        private readonly Rectangle closeZone;
+        private readonly Rectangle linkZone;
+        private bool closeHover;
+        private bool linkHover;
+
+        private string statusText = "";
+        private Color statusColor;
+        private Rectangle pathPanelRect;
+        private Rectangle logPanelRect;
+
+        public InstallerForm(string initialGame, string screenshot)
+        {
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
+
+            colBg = Color.FromArgb(255, 8, 9, 11);
+            colText = Color.FromArgb(255, 236, 236, 238);
+            colMuted = Color.FromArgb(255, 146, 150, 154);
+            colDim = Color.FromArgb(255, 104, 108, 112);
+            colAccent = Color.FromArgb(255, 168, 30, 34);
+            colAccent2 = Color.FromArgb(255, 198, 48, 46);
+            colAccentDk = Color.FromArgb(255, 128, 22, 26);
+            colGold = Color.FromArgb(255, 198, 164, 104);
+            colOk = Color.FromArgb(255, 122, 200, 140);
+            colErr = Color.FromArgb(255, 222, 96, 92);
+            colField = Color.FromArgb(255, 13, 15, 17);
+            colBorder = Color.FromArgb(255, 38, 42, 46);
+            colGhost = Color.FromArgb(255, 22, 24, 27);
+            colGhostHov = Color.FromArgb(255, 34, 37, 41);
+            colLogBg = Color.FromArgb(255, 7, 8, 10);
+
+            fontTitle = new Font(PickTitleFamily(), S(46), FontStyle.Regular, GraphicsUnit.Pixel);
+            fontSubtitle = MakeFont("Segoe UI", 13, FontStyle.Bold);
+            fontTag = MakeFont("Segoe UI", 12, FontStyle.Regular);
+            fontLabel = MakeFont("Segoe UI", 10, FontStyle.Bold);
+            fontStatus = MakeFont("Segoe UI", 12, FontStyle.Regular);
+            fontButton = MakeFont("Segoe UI", 14, FontStyle.Bold);
+            fontField = MakeFont("Segoe UI", 14, FontStyle.Regular);
+            fontSmall = MakeFont("Segoe UI", 12, FontStyle.Regular);
+            fontLog = MakeFont("Consolas", 12, FontStyle.Regular);
+            fontVersion = MakeFont("Segoe UI", 10, FontStyle.Regular);
+            statusColor = colMuted;
+
+            Text = "Obscure 2 Mod Loader";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(S(900), S(566));
+            BackColor = colBg;
+            KeyPreview = true;
+            AllowDrop = true;
+            ShowInTaskbar = true;
+            DoubleBuffered = true;
+
+            closeZone = new Rectangle(S(852), S(14), S(30), S(30));
+            linkZone = new Rectangle(S(56), S(520), S(330), S(24));
+            pathPanelRect = new Rectangle(S(58), S(238), S(620), S(40));
+            logPanelRect = new Rectangle(S(58), S(414), S(784), S(100));
+
+            background = LoadBackground();
+
+            Panel pathPanel = new Panel();
+            pathPanel.SetBounds(pathPanelRect.X, pathPanelRect.Y, pathPanelRect.Width, pathPanelRect.Height);
+            pathPanel.BackColor = colField;
+            pathPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen p = new Pen(colBorder, 1))
+                    e.Graphics.DrawRectangle(p, 0, 0, pathPanel.Width - 1, pathPanel.Height - 1);
+            };
+
+            txtPath = new TextBox();
+            txtPath.BorderStyle = BorderStyle.None;
+            txtPath.BackColor = colField;
+            txtPath.ForeColor = colText;
+            txtPath.Font = fontField;
+            txtPath.AutoSize = false;
+            txtPath.SetBounds(S(12), S(9), S(596), S(22));
+            pathPanel.Controls.Add(txtPath);
+
+            btnBrowse = MakeButton("Browse...", S(686), S(238), S(112), S(40), false);
+            btnBrowse.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
+            btnInstall = MakeButton("INSTALL", S(58), S(330), S(190), S(48), true);
+            btnUninstall = MakeButton("Uninstall", S(256), S(330), S(168), S(48), false);
+            btnMods = MakeButton("Open ~mods", S(432), S(330), S(160), S(48), false);
+            btnMods.Font = MakeFont("Segoe UI", 13, FontStyle.Bold);
+
+            chkRemove = new CheckBox();
+            chkRemove.Text = "also delete the ~mods folder (all mods)";
+            chkRemove.SetBounds(S(58), S(392), S(420), S(22));
+            chkRemove.FlatStyle = FlatStyle.Flat;
+            chkRemove.BackColor = colBg;
+            chkRemove.ForeColor = colMuted;
+            chkRemove.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
+            chkRemove.Cursor = Cursors.Hand;
+
+            Panel logPanel = new Panel();
+            logPanel.SetBounds(logPanelRect.X, logPanelRect.Y, logPanelRect.Width, logPanelRect.Height);
+            logPanel.BackColor = colLogBg;
+            logPanel.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen p = new Pen(colBorder, 1))
+                    e.Graphics.DrawRectangle(p, 0, 0, logPanel.Width - 1, logPanel.Height - 1);
+            };
+
+            txtLog = new TextBox();
+            txtLog.Multiline = true;
+            txtLog.ReadOnly = true;
+            txtLog.WordWrap = true;
+            txtLog.BorderStyle = BorderStyle.None;
+            txtLog.BackColor = colLogBg;
+            txtLog.ForeColor = Color.FromArgb(255, 132, 158, 148);
+            txtLog.Font = fontLog;
+            txtLog.ScrollBars = ScrollBars.None;
+            txtLog.SetBounds(S(9), S(7), S(766), S(84));
+            logPanel.Controls.Add(txtLog);
+
+            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, logPanel });
+
+            Paint += FormPaint;
+            MouseMove += FormMouseMove;
+            MouseDown += FormMouseDown;
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape) Close();
+            };
+            DragEnter += delegate(object s, DragEventArgs e)
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
+            };
+            DragDrop += delegate(object s, DragEventArgs e)
+            {
+                string[] items = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (items == null || items.Length == 0) return;
+                string path = items[0];
+                if (File.Exists(path)) path = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(path))
+                {
+                    txtPath.Text = path;
+                    UpdateState();
+                }
+            };
+            FormClosed += delegate(object s, FormClosedEventArgs e)
+            {
+                if (background != null) background.Dispose();
+                fontTitle.Dispose();
+                fontSubtitle.Dispose();
+                fontTag.Dispose();
+                fontLabel.Dispose();
+                fontStatus.Dispose();
+                fontButton.Dispose();
+                fontField.Dispose();
+                fontSmall.Dispose();
+                fontLog.Dispose();
+                fontVersion.Dispose();
+            };
+
+            btnBrowse.Click += delegate(object s, EventArgs e)
+            {
+                using (FolderBrowserDialog dialog = new FolderBrowserDialog())
+                {
+                    dialog.Description = "Select the Obscure 2 folder (the one with Obscure2.exe)";
+                    dialog.ShowNewFolderButton = false;
+                    string current = txtPath.Text.Trim();
+                    if (current.Length > 0 && Directory.Exists(current)) dialog.SelectedPath = current;
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                    {
+                        txtPath.Text = dialog.SelectedPath;
+                        UpdateState();
+                    }
+                }
+            };
+
+            btnInstall.Click += delegate(object s, EventArgs e) { RunAction(true); };
+            btnUninstall.Click += delegate(object s, EventArgs e) { RunAction(false); };
+
+            btnMods.Click += delegate(object s, EventArgs e)
+            {
+                string mods = Installer.FindDir(txtPath.Text.Trim(), "~mods");
+                if (mods != null)
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + mods + "\"");
+                    psi.UseShellExecute = true;
+                    Process.Start(psi);
+                }
+                else
+                {
+                    SetLog("The ~mods folder does not exist yet.\r\nInstall the loader first.");
+                }
+            };
+
+            txtPath.TextChanged += delegate(object s, EventArgs e) { UpdateState(); };
+
+            string game = initialGame;
+            bool detected = false;
+            if (string.IsNullOrEmpty(game))
+            {
+                game = GameLocator.Find();
+                detected = !string.IsNullOrEmpty(game);
+            }
+            if (string.IsNullOrEmpty(game))
+                game = @"C:\Program Files (x86)\Steam\steamapps\common\Obscure2";
+
+            txtPath.Text = game;
+            txtPath.SelectionStart = txtPath.Text.Length;
+            txtPath.SelectionLength = 0;
+            UpdateState();
+
+            if (detected)
+                SetLog("Game found automatically:\r\n" + game + "\r\n\r\nClick INSTALL.");
+            else if (Installer.IsGameDir(game))
+                SetLog("Game folder:\r\n" + game + "\r\n\r\nClick INSTALL.");
+            else
+                SetLog("Drop the game folder here, use Browse..., or edit the path above.");
+
+            if (!string.IsNullOrEmpty(screenshot))
+                SetupScreenshot(screenshot);
+        }
+
+        private int S(double value)
+        {
+            return (int)Math.Round(value * scale);
+        }
+
+        private Font MakeFont(string family, double px, FontStyle style)
+        {
+            return new Font(family, S(px), style, GraphicsUnit.Pixel);
+        }
+
+        private static FontFamily PickTitleFamily()
+        {
+            foreach (string name in new string[] { "Palatino Linotype", "Georgia", "Segoe UI" })
+            {
+                try { return new FontFamily(name); } catch { }
+            }
+            return FontFamily.GenericSerif;
+        }
+
+        private Bitmap LoadBackground()
+        {
+            try
+            {
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Background.jpg"))
+                {
+                    if (stream == null) return null;
+                    using (Image raw = Image.FromStream(stream))
+                        return new Bitmap(raw);
+                }
+            }
+            catch { return null; }
+        }
+
+        private void FormPaint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+            Size cs = ClientSize;
+            if (background != null) DrawCover(g, background, cs);
+            else g.Clear(colBg);
+
+            Rectangle full = new Rectangle(0, 0, cs.Width, cs.Height);
+            using (LinearGradientBrush overlay = new LinearGradientBrush(
+                full,
+                Color.FromArgb(255, 6, 7, 9),
+                Color.FromArgb(255, 6, 7, 9),
+                0.0f))
+            {
+                ColorBlend blend = new ColorBlend(3);
+                blend.Colors = new Color[]
+                {
+                    Color.FromArgb(246, 6, 7, 9),
+                    Color.FromArgb(186, 6, 7, 9),
+                    Color.FromArgb(52, 6, 7, 9)
+                };
+                blend.Positions = new float[] { 0.0f, 0.55f, 1.0f };
+                overlay.InterpolationColors = blend;
+                g.FillRectangle(overlay, full);
+            }
+
+            Rectangle bottomRect = new Rectangle(0, (int)(cs.Height * 0.55), cs.Width, (int)(cs.Height * 0.45));
+            using (LinearGradientBrush bottom = new LinearGradientBrush(
+                bottomRect,
+                Color.FromArgb(0, 4, 5, 7),
+                Color.FromArgb(232, 4, 5, 7),
+                90.0f))
+            {
+                g.FillRectangle(bottom, bottomRect);
+            }
+
+            using (Pen frame = new Pen(colBorder, 1))
+                g.DrawRectangle(frame, 0, 0, cs.Width - 1, cs.Height - 1);
+
+            using (SolidBrush bar = new SolidBrush(colAccent))
+                g.FillRectangle(bar, S(36), S(44), S(4), S(92));
+
+            using (SolidBrush white = new SolidBrush(colText))
+                DrawSpaced(g, "OBSCURE 2", fontTitle, white, S(56), S(38), S(7));
+
+            using (SolidBrush gold = new SolidBrush(colGold))
+                DrawSpaced(g, "MOD LOADER", fontSubtitle, gold, S(58), S(102), S(5));
+
+            using (SolidBrush muted = new SolidBrush(colMuted))
+                g.DrawString("load mods without repacking the .hvp", fontTag, muted, (float)S(58), (float)S(128));
+
+            using (SolidBrush dim = new SolidBrush(colDim))
+                DrawSpaced(g, "GAME FOLDER", fontLabel, dim, S(58), S(216), S(2));
+
+            using (SolidBrush statusBrush = new SolidBrush(statusColor))
+                g.DrawString(statusText, fontStatus, statusBrush, (float)S(58), (float)S(292));
+
+            if (closeHover)
+            {
+                using (SolidBrush hb = new SolidBrush(Color.FromArgb(255, 120, 24, 26)))
+                    g.FillRectangle(hb, closeZone);
+            }
+            using (Pen cp = new Pen(closeHover ? Color.White : colDim, 1.7f))
+            {
+                int x0 = closeZone.X + S(9);
+                int y0 = closeZone.Y + S(9);
+                int x1 = closeZone.Right - S(9);
+                int y1 = closeZone.Bottom - S(9);
+                g.DrawLine(cp, x0, y0, x1, y1);
+                g.DrawLine(cp, x1, y0, x0, y1);
+            }
+
+            using (SolidBrush lb = new SolidBrush(linkHover ? colText : colDim))
+                g.DrawString("github.com/Kapie77/Obscure-ModLoader", fontVersion, lb, (float)S(56), (float)S(524));
+
+            using (SolidBrush vb = new SolidBrush(colDim))
+            {
+                float vw = g.MeasureString(Program.Version, fontVersion).Width;
+                g.DrawString(Program.Version, fontVersion, vb, (float)(cs.Width - S(40) - vw), (float)S(524));
+            }
+        }
+
+        private static void DrawCover(Graphics g, Image img, Size size)
+        {
+            double sc = Math.Max((double)size.Width / img.Width, (double)size.Height / img.Height);
+            int dw = (int)(img.Width * sc);
+            int dh = (int)(img.Height * sc);
+            int dx = (size.Width - dw) / 2;
+            int dy = (size.Height - dh) / 2;
+            g.DrawImage(img, dx, dy, dw, dh);
+        }
+
+        private static void DrawSpaced(Graphics g, string text, Font font, Brush brush, double x, double y, double spacing)
+        {
+            StringFormat fmt = StringFormat.GenericTypographic;
+            fmt.FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
+            double cx = x;
+            foreach (char c in text.ToCharArray())
+            {
+                string piece = c.ToString();
+                g.DrawString(piece, font, brush, (float)cx, (float)y, fmt);
+                cx += g.MeasureString(piece, font, new PointF(0, 0), fmt).Width + spacing;
+            }
+        }
+
+        private Button MakeButton(string text, int x, int y, int w, int h, bool accent)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.SetBounds(x, y, w, h);
+            b.FlatStyle = FlatStyle.Flat;
+            b.Font = fontButton;
+            b.Cursor = Cursors.Hand;
+            b.UseVisualStyleBackColor = false;
+            if (accent)
+            {
+                b.BackColor = colAccent;
+                b.ForeColor = Color.White;
+                b.FlatAppearance.BorderSize = 0;
+                b.FlatAppearance.MouseOverBackColor = colAccent2;
+                b.FlatAppearance.MouseDownBackColor = colAccentDk;
+            }
+            else
+            {
+                b.BackColor = colGhost;
+                b.ForeColor = colText;
+                b.FlatAppearance.BorderSize = 1;
+                b.FlatAppearance.BorderColor = colBorder;
+                b.FlatAppearance.MouseOverBackColor = colGhostHov;
+                b.FlatAppearance.MouseDownBackColor = colGhostHov;
+            }
+            return b;
+        }
+
+        private void UpdateState()
+        {
+            string path = txtPath.Text.Trim();
+            bool hasExe = Installer.IsGameDir(path);
+            bool installed = hasExe && Installer.FindFile(path, "dinput8.dll") != null;
+
+            if (path.Length == 0)
+            {
+                statusText = "Choose the Obscure 2 folder.";
+                statusColor = colMuted;
+            }
+            else if (!hasExe)
+            {
+                statusText = "X Obscure2.exe was not found in that folder.";
+                statusColor = colErr;
+            }
+            else if (installed)
+            {
+                statusText = "OK Mod loader installed (dinput8.dll present).";
+                statusColor = colOk;
+            }
+            else
+            {
+                statusText = "OK Folder looks good, ready to install.";
+                statusColor = colGold;
+            }
+
+            btnInstall.Enabled = hasExe;
+            btnUninstall.Enabled = hasExe && installed;
+            btnMods.Enabled = hasExe;
+            chkRemove.Enabled = hasExe;
+            Invalidate();
+        }
+
+        private void SetLog(string text)
+        {
+            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            List<string> kept = new List<string>();
+            foreach (string line in lines)
+                if (line.Trim().Length > 0) kept.Add(line.TrimEnd());
+            if (kept.Count > 7) kept = kept.GetRange(kept.Count - 7, 7);
+
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < kept.Count; i++)
+            {
+                if (i > 0) sb.Append("\r\n");
+                sb.Append(kept[i]);
+            }
+            txtLog.Text = sb.ToString();
+            txtLog.SelectionStart = txtLog.Text.Length;
+            txtLog.SelectionLength = 0;
+        }
+
+        private void SetBusy(bool busy)
+        {
+            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove })
+                c.Enabled = !busy;
+            Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
+            if (busy)
+            {
+                statusText = "Working...";
+                statusColor = colGold;
+                Invalidate();
+                Application.DoEvents();
+            }
+        }
+
+        private void RunAction(bool install)
+        {
+            string path = Installer.TrimDir(txtPath.Text);
+            if (!Installer.IsGameDir(path)) return;
+
+            bool removeMods = chkRemove.Checked;
+            if (!install && removeMods)
+            {
+                DialogResult answer = MessageBox.Show(
+                    "This will delete the ~mods folder and ALL installed mods. Continue?",
+                    "Obscure 2 Mod Loader",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (answer != DialogResult.Yes) return;
+            }
+
+            SetBusy(true);
+            int code = 0;
+            string log = "";
+
+            try
+            {
+                if (Installer.CanWrite(path))
+                {
+                    StringBuilder sb = new StringBuilder();
+                    if (install) Installer.Install(path, sb);
+                    else Installer.Uninstall(path, removeMods, sb);
+                    log = sb.ToString();
+                }
+                else
+                {
+                    code = RunElevated(install, path, removeMods, out log);
+                }
+            }
+            catch (Exception ex)
+            {
+                code = 1;
+                log = "ERROR: " + ex.Message;
+            }
+
+            if (!IsDisposed)
+            {
+                SetLog(log);
+                if (code == 1223)
+                {
+                    statusText = "X Administrator permission was cancelled.";
+                    statusColor = colErr;
+                }
+                else if (code != 0)
+                {
+                    statusText = install ? "X Install failed. See the log." : "X Uninstall failed. See the log.";
+                    statusColor = colErr;
+                }
+                SetBusy(false);
+                UpdateState();
+            }
+        }
+
+        private int RunElevated(bool install, string path, bool removeMods, out string log)
+        {
+            string result = Path.Combine(Path.GetTempPath(), "obscure-ml-" + Guid.NewGuid().ToString("N") + ".txt");
+            StringBuilder args = new StringBuilder();
+            args.Append(install ? "--install" : "--uninstall");
+            args.Append(" --game-path \"").Append(path).Append("\"");
+            if (!install && removeMods) args.Append(" --remove-mods");
+            args.Append(" --result \"").Append(result).Append("\"");
+
+            ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath, args.ToString());
+            psi.UseShellExecute = true;
+            psi.Verb = "runas";
+            psi.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
+
+            int code;
+            try
+            {
+                using (Process p = Process.Start(psi))
+                {
+                    while (!p.HasExited)
+                    {
+                        Application.DoEvents();
+                        Thread.Sleep(50);
+                    }
+                    code = p.ExitCode;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                code = 1223;
+            }
+
+            log = "";
+            try
+            {
+                if (File.Exists(result)) log = File.ReadAllText(result).Trim();
+            }
+            catch { }
+            try { if (File.Exists(result)) File.Delete(result); } catch { }
+
+            if (log.Length == 0)
+                log = code == 1223
+                    ? "Administrator permission was cancelled."
+                    : "The installer did not return any output.";
+            return code;
+        }
+
+        private void FormMouseMove(object sender, MouseEventArgs e)
+        {
+            bool c = closeZone.Contains(e.Location);
+            bool l = linkZone.Contains(e.Location);
+            if (c != closeHover || l != linkHover)
+            {
+                closeHover = c;
+                linkHover = l;
+                Invalidate();
+            }
+            Cursor = (c || l) ? Cursors.Hand : Cursors.Default;
+        }
+
+        private void FormMouseDown(object sender, MouseEventArgs e)
+        {
+            if (closeZone.Contains(e.Location)) { Close(); return; }
+            if (linkZone.Contains(e.Location)) { Process.Start("https://github.com/Kapie77/Obscure-ModLoader"); return; }
+            if (e.Button == MouseButtons.Left)
+            {
+                Program.ReleaseCapture();
+                Program.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);
+            }
+        }
+
+        private void SetupScreenshot(string file)
+        {
+            System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+            timer.Interval = 900;
+            timer.Tick += delegate(object s, EventArgs e)
+            {
+                timer.Stop();
+                timer.Dispose();
+                using (Bitmap bmp = new Bitmap(Width, Height))
+                {
+                    DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                    bmp.Save(file, ImageFormat.Png);
+                }
+                Close();
+            };
+            Shown += delegate(object s, EventArgs e) { timer.Start(); };
+        }
+    }
+}

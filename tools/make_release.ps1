@@ -1,19 +1,22 @@
 <#
 .SYNOPSIS
-    Gera o ZIP de release do mod loader (Windows + Linux).
+    Builds the release ZIP for the mod loader (Windows + Linux).
 
 .DESCRIPTION
-    O ZIP contem apenas o necessario para instalar sem compilar:
+    The ZIP contains everything needed to install without compiling:
 
+        ObscureModLoader.exe          Windows GUI installer
         README.md  README.pt.md  docs/gui.png
-        Install.cmd  install.ps1  install-gui.ps1
-        install.sh   uninstall.ps1  uninstall.sh
+        install.ps1  uninstall.ps1    Windows command line
+        install.sh  uninstall.sh      Linux command line
+        install-gui.sh                Linux GUI (zenity/kdialog)
         dist/dinput8.dll
-        gui/background.jpg
+        gui/icon.png
         tools/detect-game.ps1
+        tools/detect-game.sh
 
-    Os caminhos usam "/" (funciona no unzip do Linux) e os .sh sao marcados
-    como executaveis (0100755).
+    Paths use "/" (works with the Linux unzip) and .sh files are marked as
+    executable (0100755).
 
 .EXAMPLE
     .\tools\make_release.ps1
@@ -30,22 +33,28 @@ $root = Split-Path -Parent $PSScriptRoot
 $files = @(
     "README.md",
     "README.pt.md",
-    "Install.cmd",
+    "dist/ObscureModLoader.exe",
     "install.ps1",
-    "install-gui.ps1",
-    "install.sh",
     "uninstall.ps1",
+    "install.sh",
     "uninstall.sh",
+    "install-gui.sh",
     "dist/dinput8.dll",
-    "gui/background.jpg",
+    "gui/icon.png",
     "docs/gui.png",
-    "tools/detect-game.ps1"
+    "tools/detect-game.ps1",
+    "tools/detect-game.sh"
 )
+
+# Source path -> name inside the ZIP (the EXE goes to the root).
+$renames = @{
+    "dist/ObscureModLoader.exe" = "ObscureModLoader.exe"
+}
 
 foreach ($rel in $files) {
     $path = Join-Path $root ($rel -replace '/', '\')
     if (-not (Test-Path $path)) {
-        throw "arquivo ausente: $rel (rode a build e copie para dist\dinput8.dll)"
+        throw "missing file: $rel (run tools\build-gui.ps1 and check dist\dinput8.dll)"
     }
 }
 
@@ -62,9 +71,10 @@ $archive = New-Object System.IO.Compression.ZipArchive(
 try {
     foreach ($rel in $files) {
         $path = Join-Path $root ($rel -replace '/', '\')
-        $entry = $archive.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
-        if ($rel.EndsWith(".sh")) {
-            # 0100755 -> executavel no unzip do Linux
+        $entryName = if ($renames.ContainsKey($rel)) { $renames[$rel] } else { $rel }
+        $entry = $archive.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+        if ($entryName.EndsWith(".sh")) {
+            # 0100755 -> executable after unzip on Linux
             $entry.ExternalAttributes = (0x81ED -shl 16)
         }
         $out = $entry.Open()

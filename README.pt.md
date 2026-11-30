@@ -23,27 +23,33 @@ na pasta do jogo (que funciona como *proxy* do DirectInput8 original).
 
 ## Instalação
 
-### Interface gráfica (Windows) — mais fácil
+### Windows — instalador gráfico (mais fácil)
 
-Dê um duplo clique em **`Install.cmd`** (funciona no ZIP do release e no
-repositório).
+Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositório).
 
-![Interface](docs/gui.png)
+![Instalador](docs/gui.png)
 
 - a pasta do jogo é encontrada sozinha em qualquer Steam Library; se não for,
-  use **Procurar...** ou arraste a pasta para a janela;
-- **INSTALAR** copia a `dinput8.dll` e cria a `~mods`;
-- **Desinstalar** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
+  use **Browse...** ou arraste a pasta para a janela;
+- **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
+- **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
-- **Abrir ~mods** abre a pasta de mods.
+- **Open ~mods** abre a pasta de mods.
 
-A janela é só uma camada em cima do `install.ps1`/`uninstall.ps1`: o log mostra
-o mesmo texto da linha de comando.
+A interface é em inglês. O Windows pede permissão de administrador quando o jogo
+está dentro de `Program Files`; o instalador solicita isso automaticamente. O
+EXE usa o .NET Framework que já vem no Windows 10/11, então não há nada extra
+para instalar.
 
-### Pelo ZIP do release (não precisa de Rust)
+> O EXE não tem assinatura digital, então o SmartScreen pode mostrar um aviso:
+> escolha **Mais informações** > **Executar assim mesmo**.
+
+### Windows — linha de comando
+
+Pelo ZIP do release (não precisa de Rust):
 
 1. Baixe o ZIP em [Releases](https://github.com/Kapie77/Obscure-ModLoader/releases) e extraia em qualquer pasta.
-2. Rode o `Install.cmd` (interface gráfica) ou o `install.ps1` no terminal:
+2. Rode o `install.ps1` no terminal:
 
 ```powershell
 .\install.ps1
@@ -89,13 +95,20 @@ dele.
 
 ```bash
 cd Obscure-ModLoader
-chmod +x install.sh uninstall.sh build.sh
+chmod +x install-gui.sh install.sh uninstall.sh build.sh
+./install-gui.sh        # zenity (GNOME/Steam Deck) ou kdialog (KDE)
+```
+
+Se não houver zenity/kdialog, ele cai no instalador de terminal. Linha de
+comando:
+
+```bash
 ./install.sh            # acha o jogo sozinho (Steam nativa, Flatpak, Snap, libs extras)
 # ou: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
 ```
 
-> O ZIP do release também serve no Linux: extraia e rode `chmod +x install.sh`
-> antes do `./install.sh` (o ZIP não preserva o bit de execução).
+> O ZIP do release preserva o bit de execução dos `.sh`. Se o seu descompactador
+> perder, rode `chmod +x install*.sh uninstall.sh build.sh` uma vez.
 
 O `install.sh`:
 
@@ -408,24 +421,31 @@ função `CZFile::Open` e atualizar `CZFILE_OPEN_VA` em `src/lib.rs`.
 src/lib.rs          implementação (varredura dos mods + hooks + proxy dinput8)
 src/texture.rs      containers .dic/.dip: parse, mip 0, PNG/TGA/BMP, LZO1X
 Cargo.toml
-install.ps1         compila e instala na pasta do jogo (Windows)
-uninstall.ps1       remove o dinput8.dll (Windows)
-Install.cmd         atalho de duplo clique para a interface gráfica
-install-gui.ps1     interface gráfica em WinForms (instala/desinstala, acha o jogo)
-gui/background.jpg  fundo da janela (gerado, não é arte do jogo)
-docs/gui.png        print da interface usado neste README
+ObscureModLoader.exe  instalador gráfico do Windows (não usa .cmd)
+gui/Installer.cs      código da interface (C# WinForms)
+gui/app.manifest      manifesto do Windows (DPI, sem forçar UAC)
+gui/app.ico           ícone do EXE
+gui/background.jpg    arte de fundo do instalador
+gui/icon.png          ícone usado nos diálogos do Linux
+docs/gui.png          print do instalador usado neste README
+install.ps1         instalador por linha de comando (Windows)
+uninstall.ps1       desinstalador por linha de comando (Windows)
+install.sh          instalador do Linux (Proton/Wine)
+uninstall.sh        desinstalador do Linux
+install-gui.sh      instalador gráfico do Linux (zenity/kdialog)
 build.sh            compila cross para Windows 32-bit (Linux, mingw-w64)
-install.sh          instala numa Steam Library do Linux (Proton)
-uninstall.sh        desinstala no Linux
 dist/dinput8.dll    DLL pronta (não precisa compilar)
 tools/hvp.py        leitor de .hvp + descompressor LZO1X (list/extract/dump)
 tools/parse_hvp.py  inspeção crua do cabeçalho de um .hvp
 tools/imports.py    dump da tabela de imports de um PE
 tools/exports.py    dump da tabela de exports de um PE
-tools/detect-game.ps1      acha o Obscure 2 nas Steam Libraries
+tools/build-gui.ps1 gera o ObscureModLoader.exe (usa o csc do .NET Framework)
+tools/detect-game.ps1 / detect-game.sh  acham o Obscure 2 nas Steam Libraries
 tools/make_release.ps1     gera o ZIP de release (Windows + Linux)
-tools/make-background.ps1  regenera o gui/background.jpg
 ```
+
+O fundo do instalador é uma arte do Obscure 2; todos os assets do jogo
+continuam propriedade dos seus donos.
 
 Build manual (Windows):
 

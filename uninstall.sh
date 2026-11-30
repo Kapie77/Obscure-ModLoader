@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Remove o mod loader do Obscure 2 numa instalação Linux (Proton/Wine).
+# Removes the Obscure 2 Mod Loader from a Linux Steam library (Proton/Wine).
 #
-# Uso:
+# Usage:
 #   ./uninstall.sh
 #   ./uninstall.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
 #   ./uninstall.sh --remove-mods
@@ -14,7 +14,7 @@ GAME_PATH=""
 REMOVE_MODS=0
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -23,80 +23,37 @@ while [ $# -gt 0 ]; do
         --game-path=*) GAME_PATH="${1#*=}"; shift ;;
         --remove-mods) REMOVE_MODS=1; shift ;;
         -h|--help) usage; exit 0 ;;
-        *) echo "argumento desconhecido: $1" >&2; usage; exit 1 ;;
+        *) echo "unknown argument: $1" >&2; usage; exit 1 ;;
     esac
 done
 
-steam_libraries() {
-    local roots=(
-        "$HOME/.steam/steam"
-        "$HOME/.steam/root"
-        "$HOME/.local/share/Steam"
-        "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"
-        "$HOME/snap/steam/common/.local/share/Steam"
-    )
-    local r vdf p
-    for r in "${roots[@]}"; do
-        [ -d "$r/steamapps" ] || continue
-        printf '%s\n' "$r"
-        vdf="$r/steamapps/libraryfolders.vdf"
-        [ -f "$vdf" ] || continue
-        while IFS= read -r p; do
-            p="${p//\\\\//}"
-            [ -d "$p/steamapps" ] && printf '%s\n' "$p"
-        done < <(grep -oE '"path"[[:space:]]+"[^"]+"' "$vdf" |
-                 sed -E 's/.*"path"[[:space:]]+"([^"]+)"/\1/')
-    done
-}
-
-find_in_common() {
-    local common="$1" d
-    [ -d "$common" ] || return 0
-    for d in "$common"/*; do
-        [ -d "$d" ] || continue
-        if [ "$(basename "$d" | tr '[:upper:]' '[:lower:]')" = "obscure2" ]; then
-            printf '%s\n' "$d"
-        fi
-    done
-}
-
-find_game() {
-    local lib d
-    while IFS= read -r lib; do
-        d="$(find_in_common "$lib/steamapps/common")"
-        if [ -n "$d" ]; then
-            printf '%s\n' "$d"
-            return 0
-        fi
-    done < <(steam_libraries)
-    return 1
-}
+. "$(dirname "$0")/tools/detect-game.sh"
 
 if [ -z "$GAME_PATH" ]; then
-    GAME_PATH="$(find_game || true)"
+    GAME_PATH="$(find_obscure2 || true)"
     if [ -z "$GAME_PATH" ]; then
-        echo "erro: nao encontrei a pasta do Obscure 2. Use --game-path." >&2
+        echo "error: could not find the Obscure 2 folder. Use --game-path." >&2
         exit 1
     fi
 fi
 GAME_PATH="${GAME_PATH%/}"
 
 if pgrep -f "Obscure2\.exe" >/dev/null 2>&1; then
-    echo "erro: o Obscure 2 esta rodando. Feche o jogo antes de desinstalar." >&2
+    echo "error: Obscure 2 is running. Close the game before uninstalling." >&2
     exit 1
 fi
 
 DLL="$GAME_PATH/dinput8.dll"
 if [ -f "$DLL" ]; then
     rm -f "$DLL"
-    echo "Removido: $DLL"
+    echo "Removed: $DLL"
 else
-    echo "dinput8.dll nao encontrado em $GAME_PATH (nada a fazer)."
+    echo "dinput8.dll was not installed in $GAME_PATH (nothing to do)."
 fi
 
 if [ -f "$DLL.bak" ]; then
     mv -f "$DLL.bak" "$DLL"
-    echo "Backup restaurado: $DLL"
+    echo "Backup restored: $DLL"
 fi
 
 MODS=""
@@ -111,12 +68,12 @@ done
 if [ -n "$MODS" ]; then
     if [ "$REMOVE_MODS" -eq 1 ]; then
         rm -rf "$MODS"
-        echo "Removido: $MODS"
+        echo "Removed: $MODS"
     else
-        echo "A pasta '$MODS' foi mantida (use --remove-mods para apagar)."
+        echo "Kept:    $MODS (your mods are safe; use --remove-mods to delete)"
     fi
 fi
 
 echo
-echo "Lembre de remover a opcao WINEDLLOVERRIDES=\"dinput8=n,b\" das"
-echo "opcoes de inicializacao do jogo no Steam."
+echo "If you added WINEDLLOVERRIDES=\"dinput8=n,b\" to the launch options,"
+echo "remove it to go back to the original configuration."

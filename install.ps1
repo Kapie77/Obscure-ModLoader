@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Instala o mod loader do Obscure 2.
+    Installs the Obscure 2 Mod Loader.
 
 .DESCRIPTION
-    A pasta do jogo e detectada sozinha (Steam) quando -GamePath nao e dado.
-    Se o codigo-fonte estiver presente (Cargo.toml) e o cargo instalado, compila
-    e instala a DLL recem-compilada. Caso contrario usa a DLL pronta em
-    dist\dinput8.dll (caso do ZIP de release, que nao precisa de Rust).
+    The game folder is detected automatically in the Steam libraries when
+    -GamePath is not given. If the source code is present (Cargo.toml) and
+    cargo is installed, it builds and installs the fresh DLL. Otherwise it
+    uses the prebuilt dist\dinput8.dll (the release ZIP case, no Rust needed).
 
 .EXAMPLE
     .\install.ps1
@@ -38,15 +38,15 @@ if (-not (Test-GameDir $GamePath)) {
     if (Get-Command Find-Obscure2 -ErrorAction SilentlyContinue) { $found = Find-Obscure2 }
     if ($found) {
         if ($informed) {
-            Write-Host "==> '$informed' invalido; usando $found" -ForegroundColor Yellow
+            Write-Host "==> '$informed' is not valid; using $found" -ForegroundColor Yellow
         } else {
-            Write-Host "==> jogo encontrado em $found" -ForegroundColor Cyan
+            Write-Host "==> game found at $found" -ForegroundColor Cyan
         }
         $GamePath = $found
     } else {
         $GamePath = "C:\Program Files (x86)\Steam\steamapps\common\Obscure2"
         if (-not (Test-GameDir $GamePath)) {
-            throw "Obscure2.exe nao encontrado. Use -GamePath para apontar a pasta certa ou rode o Install.cmd (interface grafica)."
+            throw "Obscure2.exe was not found. Use -GamePath to point to the right folder, or run ObscureModLoader.exe (graphical installer)."
         }
     }
 }
@@ -56,18 +56,18 @@ $dist  = Join-Path $root "dist\dinput8.dll"
 
 $build = -not $SkipBuild
 if ($build -and -not (Test-Path (Join-Path $root "Cargo.toml"))) {
-    Write-Host "==> Codigo-fonte nao encontrado (Cargo.toml); usando a DLL pronta." -ForegroundColor Yellow
+    Write-Host "==> source code not found (Cargo.toml); using the prebuilt DLL." -ForegroundColor Yellow
     $build = $false
 }
 if ($build -and -not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Write-Host "==> cargo nao encontrado; usando a DLL pronta." -ForegroundColor Yellow
+    Write-Host "==> cargo not found; using the prebuilt DLL." -ForegroundColor Yellow
     $build = $false
 }
 
 if ($build) {
-    Write-Host "==> Compilando..." -ForegroundColor Cyan
-    # rustup/cargo escrevem progresso no stderr; com ErrorActionPreference=Stop
-    # isso viraria excecao. Redireciona tudo pelo cmd e guarda o log.
+    Write-Host "==> Building..." -ForegroundColor Cyan
+    # rustup/cargo write progress to stderr; with ErrorActionPreference=Stop
+    # that would become an exception. Redirect everything through cmd.
     if (Get-Command rustup -ErrorAction SilentlyContinue) {
         & cmd.exe /c "rustup target add i686-pc-windows-msvc >nul 2>&1" | Out-Null
     }
@@ -80,12 +80,12 @@ if ($build) {
         Pop-Location
     }
     if ($code -ne 0) {
-        Write-Host "==> cargo build falhou (codigo $code). Ultimas linhas:" -ForegroundColor Yellow
+        Write-Host "==> cargo build failed (code $code). Last lines:" -ForegroundColor Yellow
         Get-Content $buildLog -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" }
         if (Test-Path $dist) {
-            Write-Host "==> usando a DLL pronta em dist\dinput8.dll" -ForegroundColor Yellow
+            Write-Host "==> using the prebuilt dist\dinput8.dll" -ForegroundColor Yellow
         } else {
-            throw "cargo build falhou (codigo $code) e nao existe dist\dinput8.dll."
+            throw "cargo build failed (code $code) and dist\dinput8.dll does not exist."
         }
     }
 }
@@ -93,20 +93,20 @@ if ($build) {
 $dll = $built
 if (-not (Test-Path $dll)) { $dll = $dist }
 if (-not (Test-Path $dll)) {
-    throw "dinput8.dll nao encontrado. Compile com cargo ou coloque a DLL pronta em dist\dinput8.dll."
+    throw "dinput8.dll was not found. Build it with cargo or put the prebuilt DLL in dist\dinput8.dll."
 }
 
 if (Get-Process Obscure2 -ErrorAction SilentlyContinue) {
-    throw "Feche o Obscure2 antes de instalar."
+    throw "Close Obscure 2 before installing."
 }
 
 $target = Join-Path $GamePath "dinput8.dll"
 if (Test-Path $target) {
-    Write-Host "==> Backup do dinput8.dll existente..." -ForegroundColor Yellow
+    Write-Host "==> Backing up the existing dinput8.dll..." -ForegroundColor Yellow
     Copy-Item $target "$target.bak" -Force
 }
 
-Write-Host "==> Instalando em $GamePath" -ForegroundColor Cyan
+Write-Host "==> Installing into $GamePath" -ForegroundColor Cyan
 Copy-Item $dll $target -Force
 
 $mods = Join-Path $GamePath "~mods"
@@ -126,13 +126,13 @@ textures = 1
 $hash = (Get-FileHash $target -Algorithm SHA256).Hash
 
 Write-Host ""
-Write-Host "Instalado!" -ForegroundColor Green
+Write-Host "Installed." -ForegroundColor Green
 Write-Host "  DLL : $target"
 Write-Host "  SHA : $hash"
 Write-Host "  Mods: $mods"
 Write-Host ""
-Write-Host "Cada subpasta de '$mods' e um mod. Dentro dela use a estrutura do jogo:"
-Write-Host "  ~mods\Meu Mod\menus\pause_pc.xmc"
+Write-Host "Each subfolder of '$mods' is a mod. Keep the game layout inside it:"
+Write-Host "  ~mods\My Mod\menus\pause_pc.xmc"
 Write-Host "  ~mods\HD Textures\characters\human.hoe"
-Write-Host "Varios mods com o mesmo arquivo: vence o ultimo em ordem alfabetica."
-Write-Host "O log fica em:  ~mods\modloader.log"
+Write-Host "If two mods provide the same file, the last one alphabetically wins."
+Write-Host "The log is written to:  ~mods\modloader.log"

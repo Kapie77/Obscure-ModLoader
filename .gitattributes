@@ -1,0 +1,12 @@
+* text=auto
+
+# Shell scripts must stay LF, otherwise bash on Linux fails with "^M".
+*.sh text eol=lf
+
+# Binaries
+*.exe binary
+*.dll binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.bik binary

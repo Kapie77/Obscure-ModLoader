@@ -2,7 +2,3 @@
 *.pdb
 *.zip
 shots/
-
-# Arte/fonte customizada da interface: fica so na sua maquina
-gui/background-custom.*
-gui/font.ttf

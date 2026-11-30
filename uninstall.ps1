@@ -1,36 +1,65 @@
 <#
 .SYNOPSIS
-    Remove o mod loader do Obscure 2 (o dinput8.dll e, opcionalmente, a pasta ~mods).
+    Removes the Obscure 2 Mod Loader (dinput8.dll and, optionally, ~mods).
+
+.DESCRIPTION
+    The game folder is detected automatically when -GamePath is not given.
+
+.EXAMPLE
+    .\uninstall.ps1
+    .\uninstall.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
+    .\uninstall.ps1 -RemoveMods
 #>
 param(
-    [string]$GamePath = "C:\Program Files (x86)\Steam\steamapps\common\Obscure2",
+    [string]$GamePath = "",
     [switch]$RemoveMods
 )
 
 $ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+$detect = Join-Path $root "tools\detect-game.ps1"
+if (Test-Path $detect) { . $detect }
+
+function Test-GameDir([string]$dir) {
+    if (-not $dir) { return $false }
+    foreach ($name in @("Obscure2.exe", "obscure2.exe")) {
+        if (Test-Path (Join-Path $dir $name)) { return $true }
+    }
+    return $false
+}
+
+if (-not (Test-GameDir $GamePath)) {
+    $found = $null
+    if (Get-Command Find-Obscure2 -ErrorAction SilentlyContinue) { $found = Find-Obscure2 }
+    if (-not $found) {
+        throw "Obscure2.exe was not found. Use -GamePath to point to the right folder."
+    }
+    $GamePath = $found
+}
 
 if (Get-Process Obscure2 -ErrorAction SilentlyContinue) {
-    throw "Feche o Obscure2 antes de desinstalar."
+    throw "Close Obscure 2 before uninstalling."
 }
 
 $dll = Join-Path $GamePath "dinput8.dll"
 if (Test-Path $dll) {
     Remove-Item $dll -Force
-    Write-Host "Removido: $dll" -ForegroundColor Green
+    Write-Host "Removed: $dll" -ForegroundColor Green
 } else {
-    Write-Host "dinput8.dll nao encontrado em $GamePath (nada a fazer)." -ForegroundColor Yellow
+    Write-Host "dinput8.dll was not installed in $GamePath (nothing to remove)." -ForegroundColor Yellow
 }
 
 $bak = "$dll.bak"
 if (Test-Path $bak) {
     Move-Item $bak $dll -Force
-    Write-Host "Backup restaurado: $dll" -ForegroundColor Green
+    Write-Host "Backup restored: $dll" -ForegroundColor Green
 }
 
 $mods = Join-Path $GamePath "~mods"
 if ($RemoveMods -and (Test-Path $mods)) {
     Remove-Item $mods -Recurse -Force
-    Write-Host "Removido: $mods" -ForegroundColor Green
+    Write-Host "Removed: $mods" -ForegroundColor Green
 } elseif (Test-Path $mods) {
-    Write-Host "A pasta '$mods' foi mantida (use -RemoveMods para apagar)."
+    Write-Host "Kept:    $mods (your mods are safe; use -RemoveMods to delete)"
 }
