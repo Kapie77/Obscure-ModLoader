@@ -23,17 +23,33 @@ game folder (acting as a proxy for the original DirectInput8).
 
 ## Installation
 
+### GUI (Windows) — easiest
+
+Double-click **`Install.cmd`** (works from the release ZIP or from the repo).
+
+![GUI](docs/gui.png)
+
+- the game folder is found automatically in any Steam library; use
+  **Procurar...** or drag the folder onto the window if it is not found;
+- **INSTALAR** copies `dinput8.dll` and creates `~mods`;
+- **Desinstalar** removes the DLL and keeps `~mods` (tick the checkbox to delete
+  the mods too);
+- **Abrir ~mods** opens the mods folder.
+
+The window is a thin layer over `install.ps1`/`uninstall.ps1`: the log shows the
+same text the command line prints.
+
 ### From the release ZIP (no Rust needed)
 
 1. Download the ZIP from [Releases](https://github.com/Kapie77/Obscure-ModLoader/releases) and extract it anywhere.
-2. Run `install.ps1` (right-click → *Run with PowerShell*, or in a terminal):
+2. Run `Install.cmd` (GUI) or `install.ps1` in a terminal:
 
 ```powershell
 .\install.ps1
 ```
 
 It copies the ready-made `dist\dinput8.dll` into the game folder and creates
-the `~mods` folder. If the game is not in the default Steam path:
+the `~mods` folder. The game is detected automatically; to point somewhere else:
 
 ```powershell
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
@@ -395,6 +411,10 @@ src/texture.rs      .dic/.dip containers: parse, mip 0, PNG/TGA/BMP, LZO1X
 Cargo.toml
 install.ps1         builds and installs into the game folder (Windows)
 uninstall.ps1       removes dinput8.dll (Windows)
+Install.cmd         double-click launcher for the GUI
+install-gui.ps1     WinForms GUI (install/uninstall, detects the game)
+gui/background.jpg  window background (generated, not game art)
+docs/gui.png        GUI screenshot used in this README
 build.sh            cross-compiles for 32-bit Windows (Linux, mingw-w64)
 install.sh          installs into a Linux Steam Library (Proton)
 uninstall.sh        uninstalls on Linux
@@ -403,7 +423,9 @@ tools/hvp.py        .hvp reader + LZO1X decompressor (list/extract/dump)
 tools/parse_hvp.py  raw inspection of an .hvp header
 tools/imports.py    PE import table dump
 tools/exports.py    PE export table dump
-tools/make_release.ps1  builds the release ZIP (Windows + Linux)
+tools/detect-game.ps1     finds Obscure 2 in the Steam libraries
+tools/make_release.ps1    builds the release ZIP (Windows + Linux)
+tools/make-background.ps1 regenerates gui/background.jpg
 ```
 
 Manual build (Windows):

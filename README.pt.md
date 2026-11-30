@@ -23,18 +23,34 @@ na pasta do jogo (que funciona como *proxy* do DirectInput8 original).
 
 ## Instalação
 
+### Interface gráfica (Windows) — mais fácil
+
+Dê um duplo clique em **`Install.cmd`** (funciona no ZIP do release e no
+repositório).
+
+![Interface](docs/gui.png)
+
+- a pasta do jogo é encontrada sozinha em qualquer Steam Library; se não for,
+  use **Procurar...** ou arraste a pasta para a janela;
+- **INSTALAR** copia a `dinput8.dll` e cria a `~mods`;
+- **Desinstalar** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
+  mods também);
+- **Abrir ~mods** abre a pasta de mods.
+
+A janela é só uma camada em cima do `install.ps1`/`uninstall.ps1`: o log mostra
+o mesmo texto da linha de comando.
+
 ### Pelo ZIP do release (não precisa de Rust)
 
 1. Baixe o ZIP em [Releases](https://github.com/Kapie77/Obscure-ModLoader/releases) e extraia em qualquer pasta.
-2. Rode o `install.ps1` (clique com o botão direito → *Executar com PowerShell*,
-   ou pelo terminal):
+2. Rode o `Install.cmd` (interface gráfica) ou o `install.ps1` no terminal:
 
 ```powershell
 .\install.ps1
 ```
 
 Ele copia a DLL pronta `dist\dinput8.dll` para a pasta do jogo e cria a pasta
-`~mods`. Se o jogo não estiver no caminho padrão da Steam:
+`~mods`. O jogo é detectado sozinho; para apontar outro caminho:
 
 ```powershell
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
@@ -394,6 +410,10 @@ src/texture.rs      containers .dic/.dip: parse, mip 0, PNG/TGA/BMP, LZO1X
 Cargo.toml
 install.ps1         compila e instala na pasta do jogo (Windows)
 uninstall.ps1       remove o dinput8.dll (Windows)
+Install.cmd         atalho de duplo clique para a interface gráfica
+install-gui.ps1     interface gráfica em WinForms (instala/desinstala, acha o jogo)
+gui/background.jpg  fundo da janela (gerado, não é arte do jogo)
+docs/gui.png        print da interface usado neste README
 build.sh            compila cross para Windows 32-bit (Linux, mingw-w64)
 install.sh          instala numa Steam Library do Linux (Proton)
 uninstall.sh        desinstala no Linux
@@ -402,7 +422,9 @@ tools/hvp.py        leitor de .hvp + descompressor LZO1X (list/extract/dump)
 tools/parse_hvp.py  inspeção crua do cabeçalho de um .hvp
 tools/imports.py    dump da tabela de imports de um PE
 tools/exports.py    dump da tabela de exports de um PE
-tools/make_release.ps1  gera o ZIP de release (Windows + Linux)
+tools/detect-game.ps1      acha o Obscure 2 nas Steam Libraries
+tools/make_release.ps1     gera o ZIP de release (Windows + Linux)
+tools/make-background.ps1  regenera o gui/background.jpg
 ```
 
 Build manual (Windows):

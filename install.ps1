@@ -3,6 +3,7 @@
     Instala o mod loader do Obscure 2.
 
 .DESCRIPTION
+    A pasta do jogo e detectada sozinha (Steam) quando -GamePath nao e dado.
     Se o codigo-fonte estiver presente (Cargo.toml) e o cargo instalado, compila
     e instala a DLL recem-compilada. Caso contrario usa a DLL pronta em
     dist\dinput8.dll (caso do ZIP de release, que nao precisa de Rust).
@@ -13,16 +14,41 @@
     .\install.ps1 -SkipBuild
 #>
 param(
-    [string]$GamePath = "C:\Program Files (x86)\Steam\steamapps\common\Obscure2",
+    [string]$GamePath = "",
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-$exe = Join-Path $GamePath "Obscure2.exe"
-if (-not (Test-Path $exe)) {
-    throw "Obscure2.exe nao encontrado em '$GamePath'. Use -GamePath para apontar a pasta certa."
+$detect = Join-Path $root "tools\detect-game.ps1"
+if (Test-Path $detect) { . $detect }
+
+function Test-GameDir([string]$dir) {
+    if (-not $dir) { return $false }
+    foreach ($name in @("Obscure2.exe", "obscure2.exe")) {
+        if (Test-Path (Join-Path $dir $name)) { return $true }
+    }
+    return $false
+}
+
+if (-not (Test-GameDir $GamePath)) {
+    $informed = $GamePath
+    $found = $null
+    if (Get-Command Find-Obscure2 -ErrorAction SilentlyContinue) { $found = Find-Obscure2 }
+    if ($found) {
+        if ($informed) {
+            Write-Host "==> '$informed' invalido; usando $found" -ForegroundColor Yellow
+        } else {
+            Write-Host "==> jogo encontrado em $found" -ForegroundColor Cyan
+        }
+        $GamePath = $found
+    } else {
+        $GamePath = "C:\Program Files (x86)\Steam\steamapps\common\Obscure2"
+        if (-not (Test-GameDir $GamePath)) {
+            throw "Obscure2.exe nao encontrado. Use -GamePath para apontar a pasta certa ou rode o Install.cmd (interface grafica)."
+        }
+    }
 }
 
 $built = Join-Path $root "target\i686-pc-windows-msvc\release\dinput8.dll"
@@ -40,19 +66,24 @@ if ($build -and -not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 
 if ($build) {
     Write-Host "==> Compilando..." -ForegroundColor Cyan
+    # rustup/cargo escrevem progresso no stderr; com ErrorActionPreference=Stop
+    # isso viraria excecao. Redireciona tudo pelo cmd e guarda o log.
     if (Get-Command rustup -ErrorAction SilentlyContinue) {
-        rustup target add i686-pc-windows-msvc 2>&1 | Out-Null
+        & cmd.exe /c "rustup target add i686-pc-windows-msvc >nul 2>&1" | Out-Null
     }
+    $buildLog = Join-Path ([System.IO.Path]::GetTempPath()) "obscure2-modloader-build.log"
     Push-Location $root
     try {
-        cargo build --release --target i686-pc-windows-msvc
+        & cmd.exe /c "cargo build --release --target i686-pc-windows-msvc > `"$buildLog`" 2>&1"
         $code = $LASTEXITCODE
     } finally {
         Pop-Location
     }
     if ($code -ne 0) {
+        Write-Host "==> cargo build falhou (codigo $code). Ultimas linhas:" -ForegroundColor Yellow
+        Get-Content $buildLog -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" }
         if (Test-Path $dist) {
-            Write-Host "==> cargo build falhou (codigo $code); usando a DLL pronta." -ForegroundColor Yellow
+            Write-Host "==> usando a DLL pronta em dist\dinput8.dll" -ForegroundColor Yellow
         } else {
             throw "cargo build falhou (codigo $code) e nao existe dist\dinput8.dll."
         }

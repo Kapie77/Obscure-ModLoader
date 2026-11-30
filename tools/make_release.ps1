@@ -5,10 +5,12 @@
 .DESCRIPTION
     O ZIP contem apenas o necessario para instalar sem compilar:
 
-        README.md  README.pt.md
-        install.ps1  uninstall.ps1
-        install.sh   uninstall.sh
+        README.md  README.pt.md  docs/gui.png
+        Install.cmd  install.ps1  install-gui.ps1
+        install.sh   uninstall.ps1  uninstall.sh
         dist/dinput8.dll
+        gui/background.jpg
+        tools/detect-game.ps1
 
     Os caminhos usam "/" (funciona no unzip do Linux) e os .sh sao marcados
     como executaveis (0100755).
@@ -28,11 +30,16 @@ $root = Split-Path -Parent $PSScriptRoot
 $files = @(
     "README.md",
     "README.pt.md",
+    "Install.cmd",
     "install.ps1",
+    "install-gui.ps1",
     "install.sh",
     "uninstall.ps1",
     "uninstall.sh",
-    "dist/dinput8.dll"
+    "dist/dinput8.dll",
+    "gui/background.jpg",
+    "docs/gui.png",
+    "tools/detect-game.ps1"
 )
 
 foreach ($rel in $files) {
