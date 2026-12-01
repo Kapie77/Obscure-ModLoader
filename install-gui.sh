@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Graphical installer for the Obscure 2 Mod Loader on Linux (Steam/Proton).
+# Graphical installer for the Obscure 1 / Obscure 2 Mod Loader on Linux
+# (Steam/Proton).
 #
 # Uses zenity (GNOME, Steam Deck) or kdialog (KDE). If neither is available,
 # it falls back to the command line installer.
@@ -8,6 +9,7 @@
 # Usage:
 #   ./install-gui.sh
 #   ./install-gui.sh --game-path "/path/to/Obscure2"
+#   ./install-gui.sh --game-path "/path/to/Obscure"
 #
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -76,9 +78,9 @@ gui_yesno() {
 gui_pick_folder() {
     if [ "$GUI" = "zenity" ]; then
         zenity "${ICON_ARGS[@]}" --file-selection --directory \
-            --title="Select the Obscure 2 folder (the one with Obscure2.exe)"
+            --title="Select the Obscure folder (the one with Obscure.exe or Obscure2.exe)"
     else
-        kdialog --title "Select the Obscure 2 folder" --getexistingdirectory "$HOME"
+        kdialog --title "Select the Obscure folder" --getexistingdirectory "$HOME"
     fi
 }
 
@@ -96,18 +98,18 @@ gui_text() {
 }
 
 gui_choose_action() {
-    local game="$1" state="not installed" choice text
+    local game="$1" label="$2" state="not installed" choice text
     [ -f "$game/dinput8.dll" ] && state="installed"
-    printf -v text 'Game folder:\n%s\nMod loader: %s\n\nChoose an action:' "$game" "$state"
+    printf -v text 'Game: %s\nFolder:\n%s\nMod loader: %s\n\nChoose an action:' "$label" "$game" "$state"
 
     if [ "$GUI" = "zenity" ]; then
-        choice="$(zenity "${ICON_ARGS[@]}" --list --title="Obscure 2 Mod Loader" \
+        choice="$(zenity "${ICON_ARGS[@]}" --list --title="Obscure Mod Loader" \
             --text="$(esc "$text")" \
             --column="Action" --width=520 --height=360 \
             "Install" "Uninstall" "Open ~mods folder" "Quit")" || return 1
         printf '%s\n' "$choice"
     else
-        choice="$(kdialog --title "Obscure 2 Mod Loader" --icon "$ICON" \
+        choice="$(kdialog --title "Obscure Mod Loader" --icon "$ICON" \
             --menu "$text" \
             install "Install" uninstall "Uninstall" open "Open ~mods folder" quit "Quit")" || return 1
         printf '%s\n' "$choice"
@@ -158,32 +160,43 @@ fi
 
 if [ -z "$GAME" ]; then
     GAME="$(find_obscure2 || true)"
+    [ -n "$GAME" ] || GAME="$(find_obscure1 || true)"
 fi
 if [ -z "$GAME" ]; then
     GAME="$(gui_pick_folder)" || exit 0
 fi
 GAME="${GAME%/}"
 
+game_label() {
+    if [ -f "$1/Obscure2.exe" ] || [ -f "$1/obscure2.exe" ]; then
+        printf 'Obscure 2'
+    else
+        printf 'Obscure 1'
+    fi
+}
+
 # ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
 while :; do
-    if [ ! -f "$GAME/Obscure2.exe" ] && [ ! -f "$GAME/obscure2.exe" ]; then
-        printf -v msg 'Obscure2.exe was not found in:\n%s\n\nPick the folder that contains the game executable.' "$GAME"
+    if [ ! -f "$GAME/Obscure.exe" ] && [ ! -f "$GAME/obscure.exe" ] && \
+       [ ! -f "$GAME/Obscure2.exe" ] && [ ! -f "$GAME/obscure2.exe" ]; then
+        printf -v msg 'Obscure.exe / Obscure2.exe was not found in:\n%s\n\nPick the folder that contains the game executable.' "$GAME"
         gui_error "Folder not valid" "$msg"
         GAME="$(gui_pick_folder)" || exit 0
         GAME="${GAME%/}"
         continue
     fi
 
-    action="$(gui_choose_action "$GAME")" || exit 0
+    LABEL="$(game_label "$GAME")"
+    action="$(gui_choose_action "$GAME" "$LABEL")" || exit 0
 
     case "$action" in
         "Install"|install)
             output="$(./install.sh --game-path "$GAME" 2>&1)" && code=0 || code=$?
             gui_text "Installation log" "$output"
             if [ "$code" -eq 0 ]; then
-                printf -v msg 'The mod loader is installed.\n\nPut your mods in:\n%s/~mods\n\nSteam launch option:\nWINEDLLOVERRIDES="dinput8=n,b" %%command%%' "$GAME"
+                printf -v msg 'The mod loader is installed for %s.\n\nPut your mods in:\n%s/~mods\n\nSteam launch option:\nWINEDLLOVERRIDES="dinput8=n,b" %%command%%' "$LABEL" "$GAME"
                 gui_info "Installed" "$msg"
             else
                 gui_error "Install failed" "The installer returned an error. See the log for details."

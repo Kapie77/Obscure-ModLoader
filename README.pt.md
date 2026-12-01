@@ -3,22 +3,24 @@
 [English](README.md) | **Português**
 
 Carrega arquivos modificados direto de uma pasta `~mods`, **sem precisar extrair,
-editar e recompactar os `.hvp`**. Cada mod fica na sua própria pasta, com a
-mesma estrutura de arquivos do jogo.
+editar e recompactar os `.hvp`**, para **Obscure 1 e Obscure 2**. Cada mod fica na
+sua própria pasta, com a mesma estrutura de arquivos do jogo.
 
 Funciona com texturas, fontes, sons, telas, **vídeos `.bik`** (intros, logo,
 fundo do menu, cenas) e **texturas soltas** (`.png`/`.tga`/`.bmp`) extraídas de
 `.dic`/`.dip` — sem precisar recompactar o container.
 
 Nenhum arquivo do jogo é alterado. A única coisa instalada é um `dinput8.dll`
-na pasta do jogo (que funciona como *proxy* do DirectInput8 original).
+na pasta do jogo (que funciona como *proxy* do DirectInput8 original). A mesma
+DLL serve para os dois jogos e escolhe o perfil pelo nome do executável.
 
 ---
 
 ## Versões suportadas
 
-| Game                     | PC     |
+| Jogo                     | PC     |
 |--------------------------|:------:|
+| Obscure 1                |   ✅   |
 | Obscure 2                |   ✅   |
 
 ## Instalação
@@ -29,8 +31,9 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
 
 ![Instalador](docs/gui.png)
 
-- a pasta do jogo é encontrada sozinha em qualquer Steam Library; se não for,
-  use **Browse...** ou arraste a pasta para a janela;
+- a pasta do jogo é encontrada sozinha em qualquer Steam Library (Obscure 2
+  primeiro, depois Obscure 1); use **Browse...** ou arraste a pasta para a janela
+  para instalar no outro jogo;
 - **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
@@ -56,10 +59,12 @@ Pelo ZIP do release (não precisa de Rust):
 ```
 
 Ele copia a DLL pronta `dist\dinput8.dll` para a pasta do jogo e cria a pasta
-`~mods`. O jogo é detectado sozinho; para apontar outro caminho:
+`~mods`. O jogo é detectado sozinho (Obscure 2 primeiro, depois Obscure 1); para
+apontar outro caminho:
 
 ```powershell
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
+.\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure"
 ```
 
 Para desinstalar:
@@ -81,15 +86,20 @@ O script compila com o `cargo` (target `i686-pc-windows-msvc`), copia a
 ### Na mão
 
 Copie `dist\dinput8.dll` (ZIP do release) ou
-`target\i686-pc-windows-msvc\release\dinput8.dll` (build própria) para
-`...\steamapps\common\Obscure2\` e crie a pasta `~mods` ao lado do `Obscure2.exe`.
+`target\i686-pc-windows-msvc\release\dinput8.dll` (build própria) para a pasta
+que contém o executável do jogo, e crie a pasta `~mods` ao lado dele:
 
-> O jogo já usa `d3d9.dll` (dxwrapper). Não há conflito: o `dinput8.dll` é um
-> arquivo separado e o dxwrapper está com `EnableDinput8Wrapper = 0`.
+```
+...\steamapps\common\Obscure2\     (Obscure2.exe)
+...\steamapps\common\Obscure\      (Obscure.exe)
+```
+
+> O Obscure 2 já usa `d3d9.dll` (dxwrapper). Não há conflito: o `dinput8.dll` é
+> um arquivo separado e o dxwrapper está com `EnableDinput8Wrapper = 0`.
 
 ### Linux (Proton/Wine)
 
-O jogo é Windows-only, então no Linux ele roda via **Proton**. A DLL é
+Os jogos são Windows-only, então no Linux rodam via **Proton**. A DLL é
 exatamente a mesma — o Wine carrega o `dinput8.dll` da pasta do jogo no lugar do
 dele.
 
@@ -105,6 +115,7 @@ comando:
 ```bash
 ./install.sh            # acha o jogo sozinho (Steam nativa, Flatpak, Snap, libs extras)
 # ou: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
+# ou: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure"
 ```
 
 > O ZIP do release preserva o bit de execução dos `.sh`. Se o seu descompactador
@@ -112,13 +123,13 @@ comando:
 
 O `install.sh`:
 
-- procura `Obscure2` em todas as Steam Libraries (inclusive as listadas no
-  `libraryfolders.vdf`, e nos caminhos do Flatpak/Snap);
+- procura `Obscure2` e `Obscure` em todas as Steam Libraries (inclusive as
+  listadas no `libraryfolders.vdf`, e nos caminhos do Flatpak/Snap);
 - copia `dist/dinput8.dll` (ou compila/usa a build em `target/`), faz backup do
   `dinput8.dll` existente e cria `~mods` + `modloader.ini`;
 - no fim, imprime a opção de inicialização que você precisa colar no Steam.
 
-**No Steam, adicione nas opções de inicialização do Obscure 2:**
+**No Steam, adicione nas opções de inicialização do jogo:**
 
 ```
 WINEDLLOVERRIDES="dinput8=n,b" %command%
@@ -141,15 +152,18 @@ maiúsculas**, então `~Mods`/`~MODS` também funcionam — e os nomes reais dos
 arquivos são preservados, o que importa em filesystems case-sensitive.
 
 > Se o jogo não abrir com a DLL, verifique se o `dxwrapper` está com
-> `EnableDinput8Wrapper = 0` no `dxwrapper.ini` (já vem assim) e se você colou a
-> opção `WINEDLLOVERRIDES` corretamente.
+> `EnableDinput8Wrapper = 0` no `dxwrapper.ini` (o Obscure 2 já vem assim) e se
+> você colou a opção `WINEDLLOVERRIDES` corretamente.
 
 ---
 
 ## Como usar
 
 **Cada subpasta de `~mods` é um mod.** Dentro dela você replica a estrutura de
-arquivos do jogo:
+arquivos do jogo — exatamente o caminho dentro do `.hvp`, **sem** o prefixo
+`data\` que o motor usa internamente.
+
+### Obscure 2
 
 ```
 Obscure2\
@@ -168,10 +182,28 @@ Obscure2\
         └─ menus\font_nonserif12.xmc
 ```
 
+### Obscure 1
+
+```
+Obscure\
+├─ Obscure.exe
+├─ datapack.hvp
+├─ kinepack.hvp
+└─ ~mods\
+    ├─ modloader.ini
+    ├─ Meu Mod\
+    │   ├─ _common\gdatas.ini
+    │   ├─ _levels\a\a000\a000_npc\bark01.png
+    │   └─ _videopc\cin01.bik
+    └─ Outro Mod\
+        └─ _texts\en.lng
+```
+
 O caminho interno é exatamente o caminho do arquivo dentro do `.hvp` — é o que
-o `obscure-hvp extract` produz. Se você extraiu o `datapack.hvp` e ficou com uma
-pasta `extracted\menus\...`, `extracted\characters\...`, basta **arrastar essa
-pasta inteira** para dentro de `~mods` que ela já vira um mod.
+o `tools/hvp1.py` (Obscure 1) ou o `tools/hvp.py` (Obscure 2) mostra. Se você
+extraiu o arquivo inteiro e ficou com uma pasta `extracted\_common\...`,
+`extracted\menus\...`, basta **arrastar essa pasta inteira** para dentro de
+`~mods` que ela já vira um mod.
 
 ### Nomes com o `.hvp` (opcional)
 
@@ -180,13 +212,18 @@ primeiro nível — ele é ignorado na busca:
 
 ```
 ~mods\Meu Mod\datapack\menus\pause_pc.xmc     ==  ~mods\Meu Mod\menus\pause_pc.xmc
+~mods\Meu Mod\kinepack\_videopc\cin01.bik     ==  ~mods\Meu Mod\_videopc\cin01.bik
 ```
 
 Também funciona com o prefixo `data\` que o motor usa internamente:
 
 ```
 ~mods\Meu Mod\data\menus\pause_pc.xmc         ==  ~mods\Meu Mod\menus\pause_pc.xmc
+~mods\Meu Mod\data\_common\gdatas.ini         ==  ~mods\Meu Mod\_common\gdatas.ini
 ```
+
+Os nomes de arquivo reconhecidos são `datapack`, `cachpack`, `loadpack`,
+`strmpack` e `kinepack`.
 
 ### Prioridade e conflitos
 
@@ -218,6 +255,7 @@ O jeito mais fácil: ative o `trace` no `modloader.ini`, abra o jogo e veja no
 
 ```
     open: data\menus\font_mkabel12.xmc
+    open: data\_common\gdatas.ini
 ```
 
 O caminho do mod é esse, sem o `data\` (ou com ele, tanto faz).
@@ -226,7 +264,8 @@ O caminho do mod é esse, sem o `data\` (ou com ele, tanto faz).
 
 ## `modloader.ini`
 
-Fica em `~mods\modloader.ini` (opcional — sem ele tudo fica ligado).
+Fica em `~mods\modloader.ini` (opcional — sem ele tudo fica ligado). O mesmo
+arquivo serve para os dois jogos.
 
 ```ini
 ; 0 desliga o mod loader por completo
@@ -246,7 +285,7 @@ textures = 1
 ```
 
 O log é gravado em `~mods\modloader.log` (se não for possível escrever ali, cai
-para `%LOCALAPPDATA%\Obscure2ModLoader\modloader.log`).
+para `%LOCALAPPDATA%\ObscureModLoader\modloader.log`).
 
 ---
 
@@ -254,36 +293,49 @@ para `%LOCALAPPDATA%\Obscure2ModLoader\modloader.log`).
 
 Fluxo normal:
 
-1. **Extrair** o `.hvp` com o [obscure-hvp](https://github.com/YouKnow-sys/obscure-hvp):
-   ```
-   obscure-hvp extract datapack.hvp extracted
-   ```
-   Ou, para pegar só um arquivo (datapack tem ~885 MB):
-   ```
-   python tools\hvp.py list    "C:\...\Obscure2\datapack.hvp" "menus/"
-   python tools\hvp.py extract "C:\...\Obscure2\datapack.hvp" pause_pc.xmc out\menus\pause_pc.xmc
-   ```
+1. **Extrair** o arquivo ou pegar só um:
+   - Obscure 2 (`datapack.hvp` tem ~885 MB):
+     ```
+     python tools\hvp.py list    "C:\...\Obscure2\datapack.hvp" "menus/"
+     python tools\hvp.py extract "C:\...\Obscure2\datapack.hvp" pause_pc.xmc out\menus\pause_pc.xmc
+     ```
+   - Obscure 1 (zlib, `HV PackFile` big-endian):
+     ```
+     python tools\hvp1.py list    "C:\...\Obscure\datapack.hvp" "_levels/"
+     python tools\hvp1.py extract "C:\...\Obscure\datapack.hvp" "_levels/a/a000/a000_npc.dip" out\a000_npc.dip
+     ```
+   - Ou use o [obscure-hvp](https://github.com/YouKnow-sys/obscure-hvp) para
+     extrair um arquivo inteiro (`obscure-hvp extract datapack.hvp extracted`).
+     Ele hoje cobre o formato do Obscure 2; para o Obscure 1 use o
+     `tools/hvp1.py`.
 2. **Editar** o arquivo.
-3. **Copiar** para `~mods\<Nome do Mod>\menus\pause_pc.xmc` — pronto, não precisa
+3. **Copiar** para `~mods\<Nome do Mod>\<mesmo caminho>` — pronto, não precisa
    recompactar.
 
 ### Texturas soltas (`.png`, `.tga`, `.bmp`) — recomendado
 
 O *Obscure Texture Tool* extrai cada textura de um `.dic`/`.dip` como
 `<nome>.png` dentro de uma pasta com o nome do container. Jogue essa pasta
-direto em `~mods` — não precisa reconstruir o `.dic`:
+direto em `~mods` — não precisa reconstruir o container:
 
 ```
+Obscure 2:
 ~mods\Meu Mod\datapack\texpc_pc\font_nonserif12.png
 ~mods\Meu Mod\texpc_pc\font_nonserif12.png            <- também vale
 ~mods\Meu Mod\levels\a\a000\lvl_pc\parede.png
+
+Obscure 1:
+~mods\Meu Mod\_levels\a\a000\a000_npc\bark01.png
+~mods\Meu Mod\a000_npc\bark01.png                     <- também vale
 ```
 
 Regras:
 
 - o nome da pasta (sem extensão) é o container: `texpc_pc\` → `texpc_pc.dic`,
-  `levels\a\a000\lvl_pc\` → `levels\a\a000\lvl_pc.dic`;
-- só pastas terminadas em `_pc` (ou `texpc`) são tratadas como pacote de textura;
+  `_levels\a\a000\a000_npc\` → `_levels\a\a000\a000_npc.dip`;
+- **Obscure 2:** só pastas terminadas em `_pc` (ou `texpc`) são tratadas como
+  pacote de textura. **Obscure 1:** qualquer pasta é tratada como pacote de
+  textura;
 - o nome do arquivo (sem extensão) é o nome da textura dentro do container;
 - a imagem pode ter qualquer tamanho: é redimensionada para o tamanho original;
 - só o **mip 0** é substituído (os mips menores continuam os originais), igual
@@ -301,18 +353,23 @@ na ferramenta e jogue o arquivo pronto na pasta do mod.
 
 ### Vídeos (`.bik`)
 
-Os vídeos ficam em `kinepack.hvp` (`kines/videospc/...`) e também funcionam:
+Os vídeos são abertos por handle, então só o nome do arquivo importa (a pasta é
+ignorada). O Obscure 2 guarda em `kines/videospc`; o Obscure 1 em `_videopc`:
 
 ```
+Obscure 2:
 ~mods\Meu Mod\kinepack\kines\videospc\menu.bik
 ~mods\Meu Mod\kines\videospc\menu.bik        <- também vale (sem o "kinepack\")
+
+Obscure 1:
+~mods\Meu Mod\_videopc\cin01.bik
 ```
 
-O nome do arquivo é o que importa (`menu.bik`, `mrs.bik`, `en\01_1.bik`, …). Para
-descobrir quais existem:
+Para descobrir quais existem:
 
 ```
-python tools\hvp.py list "C:\...\Obscure2\kinepack.hvp" "kines/videospc"
+python tools\hvp.py  list "C:\...\Obscure2\kinepack.hvp" "kines/videospc"
+python tools\hvp1.py list "C:\...\Obscure\kinepack.hvp"  "_videopc/"
 ```
 
 O vídeo precisa ser **Bink 1** (`BIKi`/`BIKb` no começo do arquivo), que é o
@@ -322,15 +379,24 @@ formato do jogo — os `.bik` da versão Wii, por exemplo, funcionam.
 
 ## Como funciona (técnico)
 
-O `Obscure2.exe` importa **apenas** `DirectInput8Create` de `DINPUT8.dll`, então
-o proxy é trivial e não precisa de `.ini` nem launcher.
+Os dois executáveis importam **apenas** `DirectInput8Create` de `DINPUT8.dll`
+(e `_BinkOpen@8` de `binkw32.dll`), então o proxy é trivial e não precisa de
+`.ini` nem launcher.
 
-No carregamento do DLL, o mod loader:
+No carregamento do DLL, o loader escolhe o perfil pelo nome do executável
+(`Obscure.exe` → Obscure 1, `Obscure2.exe` → Obscure 2). **Qualquer outro host é
+ignorado**: o loader fica inerte, sem hooks e sem log.
+
+Depois ele:
 
 1. varre `~mods` e monta um índice `caminho interno -> arquivo` (cada subpasta é
    um mod; conflitos são resolvidos pelo último em ordem alfabética);
-2. instala um *inline hook* de 5 bytes em `CZFile::Open`
-   (`Obscure2.exe+0x1935E0`, VA `0x005935E0`).
+2. instala um *inline hook* de 5 bytes em `CZFile::Open`:
+
+   | Jogo      | Executável     | VA de `CZFile::Open` |
+   |-----------|----------------|:--------------------:|
+   | Obscure 1 | `Obscure.exe`  | `0x00570410`         |
+   | Obscure 2 | `Obscure2.exe` | `0x005935E0`         |
 
 Para cada abertura de leitura (`mode == 1`):
 
@@ -341,9 +407,25 @@ Para cada abertura de leitura (`mode == 1`):
 3. o motor não acha essa chave na árvore de diretórios dos `.hvp` e cai no
    *fallback* `_fopen(caminho)`, que abre o arquivo do mod.
 
+A base de imagem é lida do PE carregado (não é presumida como `0x400000`), e a
+RVA é subtraída com verificação de overflow. Se o endereço fixo não bater com o
+prólogo `55 8B EC 6A FF`, o loader varre a `.text` com uma assinatura mascarada
+por jogo (única em cada executável) e usa o endereço encontrado.
+
 Tudo é feito com um trampolim + thunk gerados em memória; os bytes originais do
 jogo nunca são gravados em disco. O índice é montado uma vez por execução —
 adicione/remova mods e reinicie o jogo.
+
+### Formatos dos arquivos
+
+| Jogo      | Formato                                                          |
+|-----------|------------------------------------------------------------------|
+| Obscure 1 | `HV PackFile\0`, **big-endian**, árvore com nomes, **zlib**       |
+| Obscure 2 | diretório little-endian indexado por CRC, payload raw ou **LZO1X** |
+
+No Obscure 1 o tamanho do diretório no cabeçalho é relativo ao fim do cabeçalho
+(+ 8 bytes de checksums quando a versão menor é 1). O loader monta um mapa de
+caminhos em minúsculas e descomprime com o backend Rust do `flate2`.
 
 ### Hook de vídeo (`.bik`)
 
@@ -352,7 +434,8 @@ arquivo na entrada do vídeo e chama `BinkOpen(handle, 0x804000)`. Por isso o mo
 loader também patcheia a IAT de `binkw32.dll!BinkOpen`:
 
 1. no início, lê o diretório do `kinepack.hvp` e monta `offset do arquivo ->
-   CRC32 do nome` (é assim que o `.hvp` indexa: CRC32 do nome em minúsculas);
+   CRC32 do nome base` (o Obscure 2 indexa por CRC32 do nome em minúsculas; o
+   Obscure 1 indexa por nome, e o loader converte para o mesmo CRC32);
 2. quando o Bink recebe um *handle*, o loader pergunta a posição atual
    (`SetFilePointer(..., FILE_CURRENT)`) e descobre qual `.bik` é;
 3. se algum mod tiver esse `.bik`, o Bink é chamado com o **caminho** do arquivo
@@ -368,8 +451,8 @@ preciso um hook novo. Antes da busca normal, o loader:
 
 1. vê se a chave é um `.dic`/`.dip` e se existe uma pasta de texturas soltas
    correspondente (ex.: `texpc_pc\`);
-2. pega os bytes do container: do mod (se ele também trouxe o `.dic`) ou do
-   `.hvp` do jogo (descomprimindo LZO1X quando necessário);
+2. pega os bytes do container: do mod (se ele também trouxe o container) ou do
+   `.hvp` do jogo (descomprimindo LZO1X ou zlib quando necessário);
 3. percorre a lista de texturas do container e, para cada imagem solta com o
    mesmo nome, codifica o **mip 0** no formato original (BGRA8, RGB565 ou
    A1R5G5B5), redimensionando se preciso;
@@ -379,19 +462,21 @@ preciso um hook novo. Antes da busca normal, o loader:
 O formato é `u32 count` seguido de, por textura, nome + dimensões + formato +
 tamanho/dados de cada mip. `.dic` é big-endian; `.dip` é little-endian (com um
 `u32` extra no começo). Só o mip 0 muda, então o tamanho do container é
-preservado.
+preservado. Os dois jogos usam o mesmo parser em `src/texture.rs`.
 
 ### Compatibilidade
 
 O hook valida o prólogo (`55 8B EC 6A FF`) antes de patch. Se o Steam atualizar
-o `Obscure2.exe` e o endereço mudar, o log mostra:
+um executável e o endereço mudar, o loader tenta primeiro a assinatura daquele
+jogo. Se nenhuma funcionar, o log mostra:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
 ```
 
 e o jogo roda normalmente, só sem mods. Nesse caso é preciso reencontrar a
-função `CZFile::Open` e atualizar `CZFILE_OPEN_VA` em `src/lib.rs`.
+função `CZFile::Open` e atualizar `czfile_open_va()` / `signature()` em
+`src/lib.rs`.
 
 ---
 
@@ -408,8 +493,9 @@ função `CZFile::Open` e atualizar `CZFILE_OPEN_VA` em `src/lib.rs`.
 - Texturas soltas só substituem o **mip 0**; os mips menores continuam os
   originais (é o mesmo comportamento da ferramenta). Como o tamanho do mip 0 é
   fixo, a imagem é redimensionada para as dimensões originais.
-- Só pastas terminadas em `_pc` (ou `texpc`) são reconhecidas como pacote de
-  textura. Um container com outro nome precisa ser enviado inteiro (`.dic`).
+- **Obscure 2:** só pastas terminadas em `_pc` (ou `texpc`) são reconhecidas como
+  pacote de textura. Um container com outro nome precisa ser enviado inteiro
+  (`.dic`). O Obscure 1 aceita qualquer pasta de container.
 - O container reconstruído é gravado em `~mods\.cache\` na primeira vez que o
   jogo o abre; se você editar a imagem, reinicie o jogo (o cache é regravado).
 
@@ -418,7 +504,7 @@ função `CZFile::Open` e atualizar `CZFILE_OPEN_VA` em `src/lib.rs`.
 ## Estrutura do projeto
 
 ```
-src/lib.rs          implementação (varredura dos mods + hooks + proxy dinput8)
+src/lib.rs          implementação (perfis por jogo, varredura dos mods + hooks + proxy dinput8)
 src/texture.rs      containers .dic/.dip: parse, mip 0, PNG/TGA/BMP, LZO1X
 Cargo.toml
 ObscureModLoader.exe  instalador gráfico do Windows (não usa .cmd)
@@ -435,12 +521,13 @@ uninstall.sh        desinstalador do Linux
 install-gui.sh      instalador gráfico do Linux (zenity/kdialog)
 build.sh            compila cross para Windows 32-bit (Linux, mingw-w64)
 dist/dinput8.dll    DLL pronta (não precisa compilar)
-tools/hvp.py        leitor de .hvp + descompressor LZO1X (list/extract/dump)
+tools/hvp.py        leitor de .hvp do Obscure 2 + descompressor LZO1X
+tools/hvp1.py       leitor de .hvp do Obscure 1 + zlib (list/extract/dump/info)
 tools/parse_hvp.py  inspeção crua do cabeçalho de um .hvp
 tools/imports.py    dump da tabela de imports de um PE
 tools/exports.py    dump da tabela de exports de um PE
 tools/build-gui.ps1 gera o ObscureModLoader.exe (usa o csc do .NET Framework)
-tools/detect-game.ps1 / detect-game.sh  acham o Obscure 2 nas Steam Libraries
+tools/detect-game.ps1 / detect-game.sh  acham Obscure 1 / Obscure 2 nas Steam Libraries
 tools/make_release.ps1     gera o ZIP de release (Windows + Linux)
 ```
 

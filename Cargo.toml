@@ -1,8 +1,8 @@
 [package]
 name = "obscure2-modloader"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
-description = "Loose-file mod loader for Obscure 2 (HVP archive overlay via a dinput8 proxy DLL)"
+description = "Loose-file mod loader for Obscure 1 and Obscure 2 (HVP archive overlay via a dinput8 proxy DLL)"
 
 [lib]
 name = "dinput8"
@@ -12,6 +12,9 @@ crate-type = ["cdylib"]
 # Pure-Rust PNG decoder, used to turn loose texture files into the engine's
 # native mip-0 data. TGA/BMP are handled by hand in `texture.rs`.
 png = "0.18"
+# Obscure 1 stores its `.hvp` entries zlib-compressed. The Rust backend keeps
+# the build self-contained (no system zlib dependency).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [profile.release]
 panic = "unwind"

@@ -18,7 +18,7 @@ namespace ObscureModLoader
 {
     internal static class Program
     {
-        public const string Version = "v1.0.0";
+        public const string Version = "v1.1.0";
 
         [STAThread]
         private static int Main(string[] args)
@@ -64,7 +64,7 @@ namespace ObscureModLoader
                 string game = gamePath;
                 if (string.IsNullOrEmpty(game)) game = GameLocator.Find();
                 if (string.IsNullOrEmpty(game))
-                    throw new Exception("Could not find the Obscure 2 folder. Use --game-path to point to it.");
+                    throw new Exception("Could not find an Obscure folder. Use --game-path to point to it.");
                 if (install) Installer.Install(game, log);
                 else Installer.Uninstall(game, removeMods, log);
             }
@@ -133,16 +133,19 @@ namespace ObscureModLoader
                 catch { }
             }
 
-            foreach (string lib in libraries)
-            {
-                string found = SearchCommon(Path.Combine(lib, "steamapps", "common"));
-                if (found != null) return found;
-            }
+            // Obscure 2 first (the historical default), then Obscure 1.
+            string[] folders = new string[] { "Obscure2", "Obscure" };
+            List<string> commons = new List<string>();
+            foreach (string lib in libraries) commons.Add(Path.Combine(lib, "steamapps", "common"));
+            if (!string.IsNullOrEmpty(pf86)) commons.Add(Path.Combine(pf86, "Steam", "steamapps", "common"));
 
-            if (!string.IsNullOrEmpty(pf86))
+            foreach (string folder in folders)
             {
-                string found = SearchCommon(Path.Combine(pf86, "Steam", "steamapps", "common"));
-                if (found != null) return found;
+                foreach (string common in commons)
+                {
+                    string found = SearchCommon(common, folder);
+                    if (found != null) return found;
+                }
             }
             return null;
         }
@@ -169,14 +172,14 @@ namespace ObscureModLoader
             catch { }
         }
 
-        private static string SearchCommon(string common)
+        private static string SearchCommon(string common, string folder)
         {
             try
             {
                 if (!Directory.Exists(common)) return null;
                 foreach (string dir in Directory.GetDirectories(common))
                 {
-                    if (!string.Equals(Path.GetFileName(dir), "Obscure2", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.Equals(Path.GetFileName(dir), folder, StringComparison.OrdinalIgnoreCase)) continue;
                     if (Installer.IsGameDir(dir)) return ResolvePathCase(dir);
                 }
             }
@@ -235,7 +238,7 @@ namespace ObscureModLoader
     internal static class Installer
     {
         private const string IniText =
-            "; Obscure 2 Mod Loader\r\n" +
+            "; Obscure Mod Loader\r\n" +
             "enabled  = 1\r\n" +
             "log      = 1\r\n" +
             "trace    = 0\r\n" +
@@ -244,7 +247,13 @@ namespace ObscureModLoader
 
         public static bool IsGameDir(string dir)
         {
-            return FindFile(dir, "Obscure2.exe") != null;
+            return FindFile(dir, "Obscure2.exe") != null || FindFile(dir, "Obscure.exe") != null;
+        }
+
+        /// <summary>Human label of the game installed in <paramref name="dir"/>.</summary>
+        public static string GameLabel(string dir)
+        {
+            return FindFile(dir, "Obscure2.exe") != null ? "Obscure 2" : "Obscure 1";
         }
 
         public static string FindFile(string dir, string name)
@@ -279,7 +288,8 @@ namespace ObscureModLoader
         {
             try
             {
-                return Process.GetProcessesByName("Obscure2").Length > 0;
+                return Process.GetProcessesByName("Obscure2").Length > 0 ||
+                       Process.GetProcessesByName("Obscure").Length > 0;
             }
             catch { return false; }
         }
@@ -321,9 +331,9 @@ namespace ObscureModLoader
         {
             game = TrimDir(game);
             if (!IsGameDir(game))
-                throw new Exception("Obscure2.exe was not found in \"" + game + "\".");
+                throw new Exception("Obscure.exe / Obscure2.exe was not found in \"" + game + "\".");
             if (IsGameRunning())
-                throw new Exception("Obscure 2 is running. Close the game before installing.");
+                throw new Exception(GameLabel(game) + " is running. Close the game before installing.");
 
             string dll = FindLoaderDll();
             string target = FindFile(game, "dinput8.dll");
@@ -372,9 +382,9 @@ namespace ObscureModLoader
         {
             game = TrimDir(game);
             if (!IsGameDir(game))
-                throw new Exception("Obscure2.exe was not found in \"" + game + "\".");
+                throw new Exception("Obscure.exe / Obscure2.exe was not found in \"" + game + "\".");
             if (IsGameRunning())
-                throw new Exception("Obscure 2 is running. Close the game before uninstalling.");
+                throw new Exception(GameLabel(game) + " is running. Close the game before uninstalling.");
 
             string dll = FindFile(game, "dinput8.dll");
             string backup = Path.Combine(game, "dinput8.dll.bak");
@@ -528,7 +538,7 @@ namespace ObscureModLoader
             fontVersion = MakeFont("Segoe UI", 10, FontStyle.Regular);
             statusColor = colMuted;
 
-            Text = "Obscure 2 Mod Loader";
+            Text = "Obscure Mod Loader";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(S(900), S(566));
@@ -644,7 +654,7 @@ namespace ObscureModLoader
             {
                 using (FolderBrowserDialog dialog = new FolderBrowserDialog())
                 {
-                    dialog.Description = "Select the Obscure 2 folder (the one with Obscure2.exe)";
+                    dialog.Description = "Select the Obscure folder (the one with Obscure.exe or Obscure2.exe)";
                     dialog.ShowNewFolderButton = false;
                     string current = txtPath.Text.Trim();
                     if (current.Length > 0 && Directory.Exists(current)) dialog.SelectedPath = current;
@@ -881,12 +891,12 @@ namespace ObscureModLoader
 
             if (path.Length == 0)
             {
-                statusText = "Choose the Obscure 2 folder.";
+                statusText = "Choose the Obscure folder.";
                 statusColor = colMuted;
             }
             else if (!hasExe)
             {
-                statusText = "X Obscure2.exe was not found in that folder.";
+                statusText = "X Obscure.exe / Obscure2.exe was not found in that folder.";
                 statusColor = colErr;
             }
             else if (installed)
@@ -950,7 +960,7 @@ namespace ObscureModLoader
             {
                 DialogResult answer = MessageBox.Show(
                     "This will delete the ~mods folder and ALL installed mods. Continue?",
-                    "Obscure 2 Mod Loader",
+                    "Obscure Mod Loader",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
                 if (answer != DialogResult.Yes) return;

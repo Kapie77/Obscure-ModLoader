@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 #
-# Removes the Obscure 2 Mod Loader from a Linux Steam library (Proton/Wine).
+# Removes the Obscure 1 / Obscure 2 Mod Loader from a Linux Steam library
+# (Proton/Wine).
 #
 # Usage:
 #   ./uninstall.sh
 #   ./uninstall.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
+#   ./uninstall.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure"
 #   ./uninstall.sh --remove-mods
 #
 set -euo pipefail
@@ -14,7 +16,7 @@ GAME_PATH=""
 REMOVE_MODS=0
 
 usage() {
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -31,15 +33,22 @@ done
 
 if [ -z "$GAME_PATH" ]; then
     GAME_PATH="$(find_obscure2 || true)"
+    [ -n "$GAME_PATH" ] || GAME_PATH="$(find_obscure1 || true)"
     if [ -z "$GAME_PATH" ]; then
-        echo "error: could not find the Obscure 2 folder. Use --game-path." >&2
+        echo "error: could not find an Obscure folder. Use --game-path." >&2
         exit 1
     fi
 fi
 GAME_PATH="${GAME_PATH%/}"
 
-if pgrep -f "Obscure2\.exe" >/dev/null 2>&1; then
-    echo "error: Obscure 2 is running. Close the game before uninstalling." >&2
+if [ -f "$GAME_PATH/Obscure2.exe" ] || [ -f "$GAME_PATH/obscure2.exe" ]; then
+    GAME_LABEL="Obscure 2"
+else
+    GAME_LABEL="Obscure 1"
+fi
+
+if pgrep -f "Obscure2?\.exe" >/dev/null 2>&1; then
+    echo "error: $GAME_LABEL is running. Close the game before uninstalling." >&2
     exit 1
 fi
 

@@ -1,14 +1,16 @@
 <#
 .SYNOPSIS
-    Removes the Obscure 2 Mod Loader (dinput8.dll and, optionally, ~mods).
+    Removes the Obscure 1 / Obscure 2 Mod Loader (dinput8.dll and, optionally,
+    ~mods).
 
 .DESCRIPTION
-    The game folder is detected automatically when -GamePath is not given.
+    The game folder is detected automatically when -GamePath is not given
+    (Obscure 2 first, then Obscure 1).
 
 .EXAMPLE
     .\uninstall.ps1
     .\uninstall.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
-    .\uninstall.ps1 -RemoveMods
+    .\uninstall.ps1 -GamePath "D:\Steam\steamapps\common\Obscure" -RemoveMods
 #>
 param(
     [string]$GamePath = "",
@@ -23,23 +25,35 @@ if (Test-Path $detect) { . $detect }
 
 function Test-GameDir([string]$dir) {
     if (-not $dir) { return $false }
-    foreach ($name in @("Obscure2.exe", "obscure2.exe")) {
+    foreach ($name in @("Obscure.exe", "obscure.exe", "Obscure2.exe", "obscure2.exe")) {
         if (Test-Path (Join-Path $dir $name)) { return $true }
     }
     return $false
 }
 
+function Get-GameLabel([string]$dir) {
+    foreach ($name in @("Obscure.exe", "obscure.exe")) {
+        if (Test-Path (Join-Path $dir $name)) { return "Obscure 1" }
+    }
+    return "Obscure 2"
+}
+
 if (-not (Test-GameDir $GamePath)) {
     $found = $null
     if (Get-Command Find-Obscure2 -ErrorAction SilentlyContinue) { $found = Find-Obscure2 }
+    if (-not $found -and (Get-Command Find-Obscure1 -ErrorAction SilentlyContinue)) { $found = Find-Obscure1 }
     if (-not $found) {
-        throw "Obscure2.exe was not found. Use -GamePath to point to the right folder."
+        throw "Obscure.exe / Obscure2.exe was not found. Use -GamePath to point to the right folder."
     }
     $GamePath = $found
 }
 
-if (Get-Process Obscure2 -ErrorAction SilentlyContinue) {
-    throw "Close Obscure 2 before uninstalling."
+$gameLabel = Get-GameLabel $GamePath
+
+foreach ($proc in @("Obscure", "Obscure2")) {
+    if (Get-Process $proc -ErrorAction SilentlyContinue) {
+        throw "Close $gameLabel before uninstalling."
+    }
 }
 
 $dll = Join-Path $GamePath "dinput8.dll"

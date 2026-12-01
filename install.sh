@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 #
-# Installs the Obscure 2 Mod Loader into a Linux Steam library (Proton/Wine).
+# Installs the Obscure 1 / Obscure 2 Mod Loader into a Linux Steam library
+# (Proton/Wine).
 #
-# The game is Windows-only; on Linux it runs through Proton and the DLL is the
-# same. This script finds the game folder, copies dinput8.dll and creates the
-# ~mods folder.
+# The games are Windows-only; on Linux they run through Proton and the DLL is
+# the same. This script finds the game folder, copies dinput8.dll and creates
+# the ~mods folder.
 #
 # Usage:
 #   ./install.sh
 #   ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
+#   ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure"
 #   ./install.sh --dll dist/dinput8.dll
 #
 set -euo pipefail
@@ -18,7 +20,7 @@ GAME_PATH=""
 DLL=""
 
 usage() {
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -39,14 +41,16 @@ done
 # ---------------------------------------------------------------------------
 if [ -z "$GAME_PATH" ]; then
     GAME_PATH="$(find_obscure2 || true)"
+    [ -n "$GAME_PATH" ] || GAME_PATH="$(find_obscure1 || true)"
     if [ -z "$GAME_PATH" ]; then
         cat >&2 <<'EOF'
-error: could not find the Obscure 2 folder automatically.
+error: could not find an Obscure folder automatically.
 
 Pass the path manually, for example:
   ./install.sh --game-path "$HOME/.steam/steam/steamapps/common/Obscure2"
+  ./install.sh --game-path "$HOME/.steam/steam/steamapps/common/Obscure"
 
-You can find it in Steam: Library > Obscure 2 > Manage > Properties >
+You can find it in Steam: Library > Obscure / Obscure 2 > Manage > Properties >
 Installed Files > Browse.
 EOF
         exit 1
@@ -55,8 +59,12 @@ EOF
 fi
 
 GAME_PATH="${GAME_PATH%/}"
-if [ ! -f "$GAME_PATH/Obscure2.exe" ] && [ ! -f "$GAME_PATH/obscure2.exe" ]; then
-    echo "error: Obscure2.exe was not found in '$GAME_PATH'." >&2
+if [ -f "$GAME_PATH/Obscure2.exe" ] || [ -f "$GAME_PATH/obscure2.exe" ]; then
+    GAME_LABEL="Obscure 2"
+elif [ -f "$GAME_PATH/Obscure.exe" ] || [ -f "$GAME_PATH/obscure.exe" ]; then
+    GAME_LABEL="Obscure 1"
+else
+    echo "error: neither Obscure.exe nor Obscure2.exe was found in '$GAME_PATH'." >&2
     echo "       Use --game-path to point to the right folder." >&2
     exit 1
 fi
@@ -87,8 +95,8 @@ EOF
     exit 1
 fi
 
-if pgrep -f "Obscure2\.exe" >/dev/null 2>&1; then
-    echo "error: Obscure 2 is running. Close the game before installing." >&2
+if pgrep -f "Obscure2?\.exe" >/dev/null 2>&1; then
+    echo "error: $GAME_LABEL is running. Close the game before installing." >&2
     exit 1
 fi
 
@@ -101,7 +109,7 @@ if [ -f "$TARGET" ] && ! cmp -s "$DLL" "$TARGET"; then
     cp -f "$TARGET" "$TARGET.bak"
 fi
 
-echo "==> copying $DLL -> $TARGET"
+echo "==> copying $DLL -> $TARGET ($GAME_LABEL)"
 cp -f "$DLL" "$TARGET"
 
 MODS=""
@@ -120,7 +128,7 @@ fi
 INI="$MODS/modloader.ini"
 if [ ! -f "$INI" ]; then
     cat > "$INI" <<'EOF'
-; Obscure 2 Mod Loader
+; Obscure Mod Loader
 enabled  = 1
 log      = 1
 trace    = 0
@@ -131,12 +139,19 @@ fi
 
 echo
 echo "Installed."
+echo "  Game: $GAME_LABEL"
 echo "  DLL : $TARGET"
 echo "  Mods: $MODS"
 echo
-echo "Each subfolder of '$MODS' is a mod. Keep the game folder layout inside it:"
-echo "  ~mods/My Mod/menus/pause_pc.xmc"
-echo "  ~mods/HD Textures/characters/human.hoe"
+echo "Each subfolder of '$MODS' is a mod. Keep the game folder layout inside it."
+if [ "$GAME_LABEL" = "Obscure 1" ]; then
+    echo "  ~mods/My Mod/_common/gdatas.ini"
+    echo "  ~mods/My Mod/_levels/a/a000/a000_npc/bark01.png"
+    echo "  ~mods/My Mod/_videopc/cin01.bik"
+else
+    echo "  ~mods/My Mod/menus/pause_pc.xmc"
+    echo "  ~mods/HD Textures/characters/human.hoe"
+fi
 echo "If two mods provide the same file, the last one in alphabetical order wins."
 echo "The log is written to:  ~mods/modloader.log"
 echo

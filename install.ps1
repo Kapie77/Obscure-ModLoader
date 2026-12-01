@@ -1,16 +1,18 @@
 <#
 .SYNOPSIS
-    Installs the Obscure 2 Mod Loader.
+    Installs the Obscure 1 / Obscure 2 Mod Loader.
 
 .DESCRIPTION
     The game folder is detected automatically in the Steam libraries when
-    -GamePath is not given. If the source code is present (Cargo.toml) and
-    cargo is installed, it builds and installs the fresh DLL. Otherwise it
-    uses the prebuilt dist\dinput8.dll (the release ZIP case, no Rust needed).
+    -GamePath is not given (Obscure 2 first, then Obscure 1). If the source
+    code is present (Cargo.toml) and cargo is installed, it builds and installs
+    the fresh DLL. Otherwise it uses the prebuilt dist\dinput8.dll (the release
+    ZIP case, no Rust needed).
 
 .EXAMPLE
     .\install.ps1
     .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
+    .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure"
     .\install.ps1 -SkipBuild
 #>
 param(
@@ -26,16 +28,24 @@ if (Test-Path $detect) { . $detect }
 
 function Test-GameDir([string]$dir) {
     if (-not $dir) { return $false }
-    foreach ($name in @("Obscure2.exe", "obscure2.exe")) {
+    foreach ($name in @("Obscure.exe", "obscure.exe", "Obscure2.exe", "obscure2.exe")) {
         if (Test-Path (Join-Path $dir $name)) { return $true }
     }
     return $false
+}
+
+function Get-GameLabel([string]$dir) {
+    foreach ($name in @("Obscure.exe", "obscure.exe")) {
+        if (Test-Path (Join-Path $dir $name)) { return "Obscure 1" }
+    }
+    return "Obscure 2"
 }
 
 if (-not (Test-GameDir $GamePath)) {
     $informed = $GamePath
     $found = $null
     if (Get-Command Find-Obscure2 -ErrorAction SilentlyContinue) { $found = Find-Obscure2 }
+    if (-not $found -and (Get-Command Find-Obscure1 -ErrorAction SilentlyContinue)) { $found = Find-Obscure1 }
     if ($found) {
         if ($informed) {
             Write-Host "==> '$informed' is not valid; using $found" -ForegroundColor Yellow
@@ -46,10 +56,12 @@ if (-not (Test-GameDir $GamePath)) {
     } else {
         $GamePath = "C:\Program Files (x86)\Steam\steamapps\common\Obscure2"
         if (-not (Test-GameDir $GamePath)) {
-            throw "Obscure2.exe was not found. Use -GamePath to point to the right folder, or run ObscureModLoader.exe (graphical installer)."
+            throw "Obscure.exe / Obscure2.exe was not found. Use -GamePath to point to the right folder, or run ObscureModLoader.exe (graphical installer)."
         }
     }
 }
+
+$gameLabel = Get-GameLabel $GamePath
 
 $built = Join-Path $root "target\i686-pc-windows-msvc\release\dinput8.dll"
 $dist  = Join-Path $root "dist\dinput8.dll"
@@ -71,7 +83,7 @@ if ($build) {
     if (Get-Command rustup -ErrorAction SilentlyContinue) {
         & cmd.exe /c "rustup target add i686-pc-windows-msvc >nul 2>&1" | Out-Null
     }
-    $buildLog = Join-Path ([System.IO.Path]::GetTempPath()) "obscure2-modloader-build.log"
+    $buildLog = Join-Path ([System.IO.Path]::GetTempPath()) "obscure-modloader-build.log"
     Push-Location $root
     try {
         & cmd.exe /c "cargo build --release --target i686-pc-windows-msvc > `"$buildLog`" 2>&1"
@@ -96,8 +108,10 @@ if (-not (Test-Path $dll)) {
     throw "dinput8.dll was not found. Build it with cargo or put the prebuilt DLL in dist\dinput8.dll."
 }
 
-if (Get-Process Obscure2 -ErrorAction SilentlyContinue) {
-    throw "Close Obscure 2 before installing."
+foreach ($proc in @("Obscure", "Obscure2")) {
+    if (Get-Process $proc -ErrorAction SilentlyContinue) {
+        throw "Close $gameLabel before installing."
+    }
 }
 
 $target = Join-Path $GamePath "dinput8.dll"
@@ -106,7 +120,7 @@ if (Test-Path $target) {
     Copy-Item $target "$target.bak" -Force
 }
 
-Write-Host "==> Installing into $GamePath" -ForegroundColor Cyan
+Write-Host "==> Installing into $GamePath ($gameLabel)" -ForegroundColor Cyan
 Copy-Item $dll $target -Force
 
 $mods = Join-Path $GamePath "~mods"
@@ -114,7 +128,7 @@ New-Item -ItemType Directory -Force -Path $mods | Out-Null
 $ini = Join-Path $mods "modloader.ini"
 if (-not (Test-Path $ini)) {
     @"
-; Obscure 2 Mod Loader
+; Obscure Mod Loader
 enabled  = 1
 log      = 1
 trace    = 0
@@ -127,12 +141,19 @@ $hash = (Get-FileHash $target -Algorithm SHA256).Hash
 
 Write-Host ""
 Write-Host "Installed." -ForegroundColor Green
+Write-Host "  Game: $gameLabel"
 Write-Host "  DLL : $target"
 Write-Host "  SHA : $hash"
 Write-Host "  Mods: $mods"
 Write-Host ""
-Write-Host "Each subfolder of '$mods' is a mod. Keep the game layout inside it:"
-Write-Host "  ~mods\My Mod\menus\pause_pc.xmc"
-Write-Host "  ~mods\HD Textures\characters\human.hoe"
+Write-Host "Each subfolder of '$mods' is a mod. Keep the game layout inside it."
+if ($gameLabel -eq "Obscure 1") {
+    Write-Host "  ~mods\My Mod\_common\gdatas.ini"
+    Write-Host "  ~mods\My Mod\_levels\a\a000\a000_npc\bark01.png"
+    Write-Host "  ~mods\My Mod\_videopc\cin01.bik"
+} else {
+    Write-Host "  ~mods\My Mod\menus\pause_pc.xmc"
+    Write-Host "  ~mods\HD Textures\characters\human.hoe"
+}
 Write-Host "If two mods provide the same file, the last one alphabetically wins."
 Write-Host "The log is written to:  ~mods\modloader.log"

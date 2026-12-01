@@ -1,7 +1,7 @@
-//! Obscure 2 loose-file mod loader.
+//! Obscure 1 / Obscure 2 loose-file mod loader.
 //!
-//! Installed as a `dinput8.dll` proxy. It patches `CZFile::Open` inside
-//! `Obscure2.exe` so that any asset the engine requests is first looked up in
+//! Installed as a `dinput8.dll` proxy. It patches `CZFile::Open` inside the
+//! game executable so that any asset the engine requests is first looked up in
 //! `<game>\~mods\<mod>\<same relative path>`. When a mod file exists, its
 //! absolute path is handed to the engine instead. The archive lookup then
 //! fails (the `~mods` component is not in any `.hvp` directory tree) and the
@@ -70,14 +70,93 @@ extern "system" {
 }
 
 // ---------------------------------------------------------------------------
-// Game-specific constants (Obscure2.exe, Steam build, sha256 003f195b...)
+// Game profiles
 // ---------------------------------------------------------------------------
+//
+// Both games share the same engine generation: `CZFile::Open` is a __thiscall
+// with the path in `[ebp+8]` (or on the stack, for the hook) and mode 1 = read.
+// The function addresses and archive formats differ, so they are selected by
+// the executable name.
 
-/// Preferred image base of Obscure2.exe.
-const IMAGE_BASE: usize = 0x0040_0000;
-/// `CZFile::Open(char* path, int mode, int preload, int arg4, int arg5,
-///                uint* size, int arg7, int arg8, int arg9)` (__thiscall).
-const CZFILE_OPEN_VA: usize = 0x0059_35E0;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Game {
+    Obscure1,
+    Obscure2,
+}
+
+impl Game {
+    /// Pick the profile from the host executable (the DLL is loaded by it).
+    /// Returns `None` for unrelated hosts so the loader stays inert.
+    fn detect(exe: Option<&Path>) -> Option<Game> {
+        let stem = exe
+            .and_then(Path::file_stem)
+            .map(|s| s.to_string_lossy().to_ascii_lowercase());
+        match stem.as_deref() {
+            Some("obscure") => Some(Game::Obscure1),
+            Some("obscure2") => Some(Game::Obscure2),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Game::Obscure1 => "Obscure 1",
+            Game::Obscure2 => "Obscure 2",
+        }
+    }
+
+    fn exe_name(self) -> &'static str {
+        match self {
+            Game::Obscure1 => "Obscure.exe",
+            Game::Obscure2 => "Obscure2.exe",
+        }
+    }
+
+    /// Virtual address of `CZFile::Open` in the preferred image layout.
+    fn czfile_open_va(self) -> usize {
+        match self {
+            Game::Obscure1 => 0x0057_0410,
+            Game::Obscure2 => 0x0059_35E0,
+        }
+    }
+
+    /// Masked byte pattern of `CZFile::Open`, used when the hard-coded address
+    /// does not match (another build of the same game).
+    fn signature(self) -> &'static str {
+        match self {
+            Game::Obscure1 => concat!(
+                "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC ?? ",
+                "53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 ",
+                "8B F1 A1 ?? ?? ?? ?? 33 DB 3B C3 74 06 53 FF D0 83 C4 04 ",
+                "8B CE E8 ?? ?? ?? ?? 8B 45 08 3B C3 75 1D C7 46 08 D1 07 00 00"
+            ),
+            Game::Obscure2 => concat!(
+                "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC ?? ",
+                "53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 ",
+                "8B F1 A1 ?? ?? ?? ?? 33 DB 3B C3 74 06 53 FF D0 83 C4 04 ",
+                "8B CE E8 ?? ?? ?? ?? 8B 7D 08 3B FB 75 22 39 5D 28 75 52 ",
+                "C7 46 08 D1 07 00 00"
+            ),
+        }
+    }
+
+    /// Obscure 1 archives are `HV PackFile\0` (big-endian, named tree, zlib).
+    /// Obscure 2 archives are the little-endian CRC-keyed format.
+    fn uses_hvp1(self) -> bool {
+        self == Game::Obscure1
+    }
+
+    /// Loose texture folders are baked into a container only when the folder
+    /// looks like a texture package. Obscure 2 names them `*_pc`/`texpc`;
+    /// Obscure 1 containers are plain names such as `a000_npc`.
+    fn texture_folder_ok(self, leaf: &str) -> bool {
+        match self {
+            Game::Obscure1 => true,
+            Game::Obscure2 => leaf.ends_with("_pc") || leaf == "texpc",
+        }
+    }
+}
+
 /// Bytes replaced by the detour: `push ebp; mov ebp, esp; push -1`.
 const PROLOGUE: [u8; 5] = [0x55, 0x8B, 0xEC, 0x6A, 0xFF];
 const STOLEN_LEN: usize = 5;
@@ -92,6 +171,8 @@ const ARCHIVE_DIRS: [&str; 5] = ["datapack", "cachpack", "loadpack", "strmpack",
 
 static HOOKED: AtomicBool = AtomicBool::new(false);
 static HOOK_TRIED: AtomicBool = AtomicBool::new(false);
+/// Resolved `CZFile::Open` address (preferred VA or signature match).
+static HOOK_TARGET: AtomicUsize = AtomicUsize::new(0);
 static CTX: OnceLock<Mutex<Ctx>> = OnceLock::new();
 
 /// `BinkOpen` (binkw32.dll) is patched through the main module's IAT, because
@@ -241,7 +322,192 @@ fn read_archive_entry(path: &Path, entry: &ArchiveEntry) -> Option<Vec<u8>> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Obscure 1 archives (`HV PackFile\0`)
+// ---------------------------------------------------------------------------
+//
+// Completely different from the Obscure 2 format: big-endian, a named directory
+// tree, and zlib-compressed payloads. The directory is small (the header stores
+// the absolute offset where the first payload starts), so it is parsed once and
+// kept in memory.
+
+/// One file entry of an Obscure 1 `.hvp`.
+#[derive(Clone, Copy)]
+struct Hvp1Entry {
+    offset: u32,
+    csize: u32,
+    usize: u32,
+    compressed: bool,
+}
+
+struct Hvp1 {
+    path: PathBuf,
+    /// Lower-case path with backslashes -> entry.
+    files: HashMap<String, Hvp1Entry>,
+}
+
+fn be32(data: &[u8], off: usize) -> Option<u32> {
+    let b = data.get(off..off + 4)?;
+    Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+impl Hvp1 {
+    fn open(path: PathBuf) -> Option<Hvp1> {
+        let mut file = std::fs::File::open(&path).ok()?;
+        let mut header = [0u8; 32];
+        file.read_exact(&mut header).ok()?;
+        if &header[0..12] != b"HV PackFile\0" {
+            return None;
+        }
+        let minor = u16::from_be_bytes([header[14], header[15]]);
+        let roots = be32(&header, 16)? as usize;
+        let data_size = be32(&header, 28)? as usize;
+        // Version 1.1 prepends two CRC32 words (header + entries).
+        let checksums = if minor == 1 { 8 } else { 0 };
+        // `data_offset` is the size of the directory *after* the header and
+        // checksums, not an absolute file offset.
+        if roots == 0 || roots > 65_536 || data_size > 64 * 1024 * 1024 {
+            return None;
+        }
+        let mut dir = vec![0u8; checksums + data_size];
+        file.read_exact(&mut dir).ok()?;
+
+        let mut parser = Hvp1Parser {
+            data: &dir,
+            files: HashMap::new(),
+            left: 1_000_000,
+        };
+        let mut pos = checksums;
+        for _ in 0..roots {
+            pos = parser.entry(pos, "", 0)?;
+        }
+        Some(Hvp1 {
+            path,
+            files: parser.files,
+        })
+    }
+
+    fn read(&self, entry: &Hvp1Entry) -> Option<Vec<u8>> {
+        const LIMIT: u32 = 512 * 1024 * 1024;
+        if entry.csize == 0 || entry.csize > LIMIT || entry.usize > LIMIT {
+            return None;
+        }
+        let mut file = std::fs::File::open(&self.path).ok()?;
+        file.seek(SeekFrom::Start(entry.offset as u64)).ok()?;
+        let mut raw = vec![0u8; entry.csize as usize];
+        file.read_exact(&mut raw).ok()?;
+        if !entry.compressed {
+            return Some(raw);
+        }
+        let mut out = Vec::with_capacity(entry.usize as usize);
+        flate2::read::ZlibDecoder::new(&raw[..])
+            .read_to_end(&mut out)
+            .ok()?;
+        if out.len() != entry.usize as usize {
+            return None;
+        }
+        Some(out)
+    }
+}
+
+struct Hvp1Parser<'a> {
+    data: &'a [u8],
+    files: HashMap<String, Hvp1Entry>,
+    left: usize,
+}
+
+impl Hvp1Parser<'_> {
+    /// Parse one entry at `pos` and return the position right after it. A
+    /// directory's `size` covers only its own header; its children follow.
+    fn entry(&mut self, pos: usize, prefix: &str, depth: usize) -> Option<usize> {
+        if depth > 64 || self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        let size = be32(self.data, pos)? as usize;
+        if size < 5 {
+            return None;
+        }
+        let end = pos.checked_add(size)?;
+        if end > self.data.len() {
+            return None;
+        }
+        let kind = *self.data.get(pos + 4)?;
+        let mut at = pos + 5;
+        match kind {
+            0 => {
+                // unused u32, child count, name
+                at += 4;
+                let count = be32(self.data, at)? as usize;
+                at += 4;
+                let (name, next) = read_hvp1_name(self.data, at)?;
+                if next != end || count > 65_536 {
+                    return None;
+                }
+                let full = join_name(prefix, &name);
+                let mut child = next;
+                for _ in 0..count {
+                    child = self.entry(child, &full, depth + 1)?;
+                }
+                Some(child)
+            }
+            1 => {
+                let compressed = be32(self.data, at)? != 0;
+                at += 4;
+                let csize = be32(self.data, at)?;
+                at += 4;
+                let usize = be32(self.data, at)?;
+                at += 4;
+                let _checksum = be32(self.data, at)?;
+                at += 4;
+                let offset = be32(self.data, at)?;
+                at += 4;
+                let (name, next) = read_hvp1_name(self.data, at)?;
+                if next != end {
+                    return None;
+                }
+                let full = join_name(prefix, &name);
+                self.files.insert(
+                    full.to_ascii_lowercase(),
+                    Hvp1Entry {
+                        offset,
+                        csize,
+                        usize,
+                        compressed,
+                    },
+                );
+                Some(next)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn read_hvp1_name(data: &[u8], off: usize) -> Option<(String, usize)> {
+    let len = be32(data, off)? as usize;
+    if len > 1024 {
+        return None;
+    }
+    let start = off + 4;
+    let bytes = data.get(start..start + len)?;
+    Some((String::from_utf8_lossy(bytes).into_owned(), start + len))
+}
+
+fn join_name(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{prefix}\\{name}")
+    }
+}
+
+enum GameArchive {
+    V2(Archive),
+    V1(Hvp1),
+}
+
 struct Ctx {
+    game: Game,
     mods_dir: PathBuf,
     game_dir: PathBuf,
     /// Sorted alphabetically; the last entry has the highest priority.
@@ -260,7 +526,7 @@ struct Ctx {
     rebuilt: HashMap<String, CString>,
     /// Lazily loaded `.hvp` directories (base containers come from here when a
     /// mod ships only loose images).
-    archives: Option<Vec<Archive>>,
+    archives: Option<Vec<GameArchive>>,
     /// Lower-case game directory with a trailing separator, backslashes.
     game_prefix: String,
     /// Same, but without the drive letter.
@@ -273,7 +539,7 @@ struct Ctx {
 }
 
 impl Ctx {
-    fn init() -> Ctx {
+    fn init(game: Game) -> Ctx {
         let exe = module_path(std::ptr::null_mut());
         let game_dir = exe
             .as_deref()
@@ -317,13 +583,14 @@ impl Ctx {
 
         let log = if want_log { open_log(&mods_dir) } else { None };
         let (mods, index, conflicts) = scan_mods(&mods_dir);
-        let video_offsets = read_video_offsets(&game_dir);
+        let video_offsets = read_video_offsets(&game_dir, game);
         let video_mods = collect_video_mods(&index);
-        let loose = collect_loose(&index);
+        let loose = collect_loose(&index, game);
         VIDEOS_ENABLED.store(videos, Ordering::Relaxed);
         TEXTURES_ENABLED.store(textures, Ordering::Relaxed);
 
         let mut ctx = Ctx {
+            game,
             mods_dir,
             game_dir,
             mods,
@@ -349,9 +616,10 @@ impl Ctx {
         let total: usize = ctx.mods.iter().map(|m| m.files).sum();
         let mut lines: Vec<String> = Vec::new();
         lines.push(format!(
-            "=== Obscure 2 Mod Loader v{} ===",
+            "=== Obscure Mod Loader v{} ===",
             env!("CARGO_PKG_VERSION")
         ));
+        lines.push(format!("game      : {} ({})", game.label(), game.exe_name()));
         lines.push(format!("exe       : {exe_text}"));
         lines.push(format!("mods_dir  : {}", ctx.mods_dir.display()));
         lines.push(format!("enabled   : {}", ctx.enabled));
@@ -484,29 +752,43 @@ impl Ctx {
                     .extension()
                     .map(|e| e.eq_ignore_ascii_case("hvp"))
                     .unwrap_or(false);
-                if is_hvp {
-                    if let Some(a) = Archive::open(path) {
-                        list.push(a);
-                    }
+                if !is_hvp {
+                    continue;
+                }
+                let archive = if self.game.uses_hvp1() {
+                    Hvp1::open(path).map(GameArchive::V1)
+                } else {
+                    Archive::open(path).map(GameArchive::V2)
+                };
+                if let Some(a) = archive {
+                    list.push(a);
                 }
             }
         }
         self.archives = Some(list);
     }
 
-    /// Find a container inside the game archives. The engine prefixes paths
-    /// with `data\`; archives store them without it.
-    fn find_in_archives(&mut self, key: &str) -> Option<(PathBuf, ArchiveEntry)> {
+    /// Read a container out of the game archives, decompressing it. The engine
+    /// prefixes paths with `data\`; archives store them without it.
+    fn read_container(&mut self, key: &str) -> Option<Vec<u8>> {
         self.ensure_archives();
         let rel = key.strip_prefix("data\\").unwrap_or(key);
         let components: Vec<&str> = rel.split('\\').filter(|s| !s.is_empty()).collect();
         if components.is_empty() {
             return None;
         }
-        let archives = self.archives.as_ref()?;
-        for archive in archives {
-            if let Some(entry) = archive.lookup(&components) {
-                return Some((archive.path.clone(), entry));
+        for archive in self.archives.as_ref()? {
+            match archive {
+                GameArchive::V2(a) => {
+                    if let Some(entry) = a.lookup(&components) {
+                        return read_archive_entry(&a.path, &entry);
+                    }
+                }
+                GameArchive::V1(a) => {
+                    if let Some(entry) = a.files.get(rel) {
+                        return a.read(entry);
+                    }
+                }
             }
         }
         None
@@ -553,8 +835,7 @@ impl Ctx {
         let base = if let Some(path) = own {
             std::fs::read(&path).ok()?
         } else {
-            let (path, entry) = self.find_in_archives(ckey)?;
-            read_archive_entry(&path, &entry)?
+            self.read_container(ckey)?
         };
 
         let mut data = base;
@@ -742,7 +1023,7 @@ fn open_log(mods_dir: &Path) -> Option<std::fs::File> {
     if let Some(p) = std::env::var_os("LOCALAPPDATA") {
         candidates.push(
             PathBuf::from(p)
-                .join("Obscure2ModLoader")
+                .join("ObscureModLoader")
                 .join("modloader.log"),
         );
     }
@@ -800,11 +1081,25 @@ fn crc32(bytes: &[u8]) -> u32 {
 /// Read `kinepack.hvp`'s directory and map each file entry's data offset to the
 /// CRC32 of its basename. Videos are opened by handle, so this is the only way
 /// to know which `.bik` the engine is about to play.
-fn read_video_offsets(game_dir: &Path) -> HashMap<u32, u32> {
+fn read_video_offsets(game_dir: &Path, game: Game) -> HashMap<u32, u32> {
     let mut out = HashMap::new();
     let Some(path) = find_child(game_dir, "kinepack.hvp") else {
         return out;
     };
+    if game.uses_hvp1() {
+        let Some(archive) = Hvp1::open(path) else {
+            return out;
+        };
+        for (name, entry) in &archive.files {
+            if !name.ends_with(".bik") {
+                continue;
+            }
+            let base = name.rsplit('\\').next().unwrap_or(name);
+            out.entry(entry.offset)
+                .or_insert_with(|| crc32(base.as_bytes()));
+        }
+        return out;
+    }
     let Ok(mut file) = std::fs::File::open(&path) else {
         return out;
     };
@@ -830,22 +1125,18 @@ fn read_video_offsets(game_dir: &Path) -> HashMap<u32, u32> {
     out
 }
 
-/// Index every modded `.bik` under `kines\` by the CRC32 of its basename.
+/// Index every modded `.bik` by the CRC32 of its basename.
 fn collect_video_mods(index: &HashMap<String, ModFile>) -> HashMap<u32, (String, CString)> {
     let mut out = HashMap::new();
     for (key, entry) in index {
         if !key.ends_with(".bik") {
             continue;
         }
-        let rel = key.strip_prefix("kinepack\\").unwrap_or(key);
-        if !rel.starts_with("kines\\") {
-            continue;
-        }
-        let Some(base) = rel.rsplit('\\').next() else {
+        let Some(base) = key.rsplit('\\').next() else {
             continue;
         };
         if let Ok(narrow) = CString::new(entry.path.to_string_lossy().into_owned()) {
-            out.insert(crc32(base.as_bytes()), (rel.to_string(), narrow));
+            out.insert(crc32(base.as_bytes()), (key.clone(), narrow));
         }
     }
     out
@@ -854,7 +1145,7 @@ fn collect_video_mods(index: &HashMap<String, ModFile>) -> HashMap<u32, (String,
 /// Group loose images by the container folder that owns them. The folder name
 /// is the container path without its extension: `texpc_pc\font.png` belongs to
 /// `texpc_pc.dic`, `levels\a\a000\lvl_pc\x.png` to `levels\a\a000\lvl_pc.dic`.
-fn collect_loose(index: &HashMap<String, ModFile>) -> HashMap<String, LooseGroup> {
+fn collect_loose(index: &HashMap<String, ModFile>, game: Game) -> HashMap<String, LooseGroup> {
     let mut out: HashMap<String, LooseGroup> = HashMap::new();
     for (key, entry) in index {
         // The same file is indexed with and without its archive folder; use the
@@ -875,9 +1166,9 @@ fn collect_loose(index: &HashMap<String, ModFile>) -> HashMap<String, LooseGroup
         if !matches!(ext, "png" | "tga" | "bmp") {
             continue;
         }
-        // Only `*_pc` / `texpc` folders are texture packages.
+        // Only folders that look like texture packages participate.
         let leaf = folder.rsplit('\\').next().unwrap_or(folder);
-        if !(leaf.ends_with("_pc") || leaf == "texpc") {
+        if !game.texture_folder_ok(leaf) {
             continue;
         }
         let Some((stem, _)) = file.rsplit_once('.') else {
@@ -965,18 +1256,100 @@ unsafe fn emit_jmp(at: *mut u8, offset: usize, dest: usize) {
     std::ptr::copy_nonoverlapping((rel as i32).to_le_bytes().as_ptr(), at.add(offset + 1), 4);
 }
 
-unsafe fn install_hook() -> bool {
+/// (optional header, section count, optional header size) of a loaded PE.
+unsafe fn pe_layout(base: usize) -> Option<(usize, usize, usize)> {
+    if base == 0 || *(base as *const u16) != 0x5A4D {
+        return None; // MZ
+    }
+    let pe = base + *((base + 0x3C) as *const u32) as usize;
+    if *(pe as *const u32) != 0x0000_4550 {
+        return None; // PE\0\0
+    }
+    let coff = pe + 4;
+    let sections = *((coff + 2) as *const u16) as usize;
+    let opt_size = *((coff + 16) as *const u16) as usize;
+    Some((coff + 20, sections, opt_size))
+}
+
+/// Preferred `ImageBase` from the PE optional header. The hard-coded `CZFile::Open`
+/// addresses are relative to it; the module may be loaded elsewhere (ASLR).
+unsafe fn preferred_image_base(base: usize) -> Option<usize> {
+    let (opt, _, _) = pe_layout(base)?;
+    match *(opt as *const u16) {
+        0x10B => Some(*((opt + 28) as *const u32) as usize),
+        0x20B => Some(*((opt + 24) as *const u64) as usize),
+        _ => None,
+    }
+}
+
+/// Address and size of the `.text` section in the loaded module.
+unsafe fn text_section(base: usize) -> Option<(usize, usize)> {
+    let (opt, sections, opt_size) = pe_layout(base)?;
+    let sec = opt + opt_size;
+    for i in 0..sections {
+        let h = sec + i * 40;
+        let name = std::slice::from_raw_parts(h as *const u8, 8);
+        if &name[..5] == b".text" {
+            let vsize = *((h + 8) as *const u32) as usize;
+            let va = *((h + 12) as *const u32) as usize;
+            return Some((base + va, vsize));
+        }
+    }
+    None
+}
+
+/// Find a masked byte pattern (`??` = wildcard) inside `.text`.
+unsafe fn scan_signature(base: usize, pattern: &str) -> Option<usize> {
+    let (start, len) = text_section(base)?;
+    let mut bytes = Vec::new();
+    let mut mask = Vec::new();
+    for tok in pattern.split_whitespace() {
+        if tok == "??" {
+            bytes.push(0u8);
+            mask.push(false);
+        } else {
+            bytes.push(u8::from_str_radix(tok, 16).ok()?);
+            mask.push(true);
+        }
+    }
+    if bytes.is_empty() || bytes.len() > len {
+        return None;
+    }
+    let data = std::slice::from_raw_parts(start as *const u8, len);
+    (0..=len - bytes.len())
+        .find(|&i| {
+            mask.iter()
+                .enumerate()
+                .all(|(j, &m)| !m || data[i + j] == bytes[j])
+        })
+        .map(|i| start + i)
+}
+
+unsafe fn install_hook(game: Game) -> bool {
     let base = GetModuleHandleW(std::ptr::null()) as usize;
     if base == 0 {
         return false;
     }
-    let target = base + (CZFILE_OPEN_VA - IMAGE_BASE);
+    let pref = preferred_image_base(base).unwrap_or(0x0040_0000);
+    let Some(rva) = game.czfile_open_va().checked_sub(pref) else {
+        return false;
+    };
+    let mut target = base + rva;
+    if std::slice::from_raw_parts(target as *const u8, STOLEN_LEN) != PROLOGUE {
+        // Different build? The per-game signature is unique and still starts
+        // with the same prologue.
+        match scan_signature(base, game.signature()) {
+            Some(addr) => target = addr,
+            None => return false,
+        }
+    }
     let src = target as *const u8;
 
     // Refuse to patch anything that is not the expected function.
     if std::slice::from_raw_parts(src, STOLEN_LEN) != PROLOGUE {
         return false;
     }
+    HOOK_TARGET.store(target, Ordering::SeqCst);
 
     let trampoline = VirtualAlloc(
         std::ptr::null_mut(),
@@ -1123,6 +1496,10 @@ unsafe fn find_iat_slot(base: usize, dll: &str, names: &[&str]) -> Option<*mut u
 unsafe fn ensure_bink_hook() -> bool {
     if BINK_DONE.load(Ordering::Acquire) {
         return true;
+    }
+    if CTX.get().is_none() {
+        // Unknown host (or `ensure_init` has not run yet).
+        return false;
     }
     if !VIDEOS_ENABLED.load(Ordering::Relaxed) {
         BINK_STATUS.store(6, Ordering::Relaxed);
@@ -1433,20 +1810,24 @@ extern "C" fn on_load() {
 /// `DirectInput8Create` calls this as a fallback — the game imports and calls
 /// it during startup.
 fn ensure_init() {
-    let ctx_mutex = CTX.get_or_init(|| Mutex::new(Ctx::init()));
+    let exe = module_path(std::ptr::null_mut());
+    let Some(game) = Game::detect(exe.as_deref()) else {
+        return;
+    };
+    let ctx_mutex = CTX.get_or_init(|| Mutex::new(Ctx::init(game)));
 
     if HOOKED.load(Ordering::Relaxed) || HOOK_TRIED.swap(true, Ordering::SeqCst) {
         return;
     }
 
     let base = unsafe { GetModuleHandleW(std::ptr::null()) as usize };
-    let ok = unsafe { install_hook() };
+    let ok = unsafe { install_hook(game) };
     let bink = unsafe { ensure_bink_hook() };
 
     if let Ok(mut ctx) = ctx_mutex.lock() {
         ctx.log_line(format!(
             "image_base: 0x{base:08X}  hook_target: 0x{:08X}",
-            base + (CZFILE_OPEN_VA - IMAGE_BASE)
+            HOOK_TARGET.load(Ordering::SeqCst)
         ));
         ctx.log_line(format!(
             "hook      : {}",
@@ -1475,3 +1856,70 @@ fn ensure_init() {
 #[used]
 #[link_section = ".CRT$XCU"]
 static INIT: extern "C" fn() = on_load;
+
+// ---------------------------------------------------------------------------
+// Tests (run against a real installation; skipped when it is absent)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game_dir() -> Option<PathBuf> {
+        let dir = std::env::var_os("OBSCURE1_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\common\Obscure")
+            });
+        dir.is_dir().then_some(dir)
+    }
+
+    #[test]
+    fn detects_game_from_executable_name() {
+        assert_eq!(
+            Game::detect(Some(Path::new(r"C:\Games\Obscure\Obscure.exe"))),
+            Some(Game::Obscure1)
+        );
+        assert_eq!(
+            Game::detect(Some(Path::new(r"C:\Games\Obscure2\Obscure2.exe"))),
+            Some(Game::Obscure2)
+        );
+        assert_eq!(
+            Game::detect(Some(Path::new(r"C:\Games\Other\Something.exe"))),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_obscure1_directory_and_inflates_a_dip() {
+        let Some(dir) = game_dir() else {
+            return;
+        };
+        let hvp = Hvp1::open(dir.join("datapack.hvp")).expect("datapack.hvp");
+        assert!(!hvp.files.is_empty());
+        let entry = hvp
+            .files
+            .get("_levels\\a\\a000\\a000_npc.dip")
+            .expect("first-level container");
+        assert!(entry.compressed);
+        let data = hvp.read(entry).expect("zlib inflate");
+        assert_eq!(data.len(), entry.usize as usize);
+
+        let container = texture::parse(&data, false).expect(".dip parse");
+        assert!(container.textures.iter().any(|t| t.name == "bark01"));
+        assert!(container
+            .textures
+            .iter()
+            .all(|t| matches!(t.fmt, 21 | 23 | 25)));
+    }
+
+    #[test]
+    fn reads_kinepack_video_offsets() {
+        let Some(dir) = game_dir() else {
+            return;
+        };
+        let offsets = read_video_offsets(&dir, Game::Obscure1);
+        assert!(offsets.len() >= 40);
+        assert!(offsets.values().any(|&c| c == crc32(b"cin01.bik")));
+    }
+}

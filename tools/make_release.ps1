@@ -14,16 +14,18 @@
         gui/icon.png
         tools/detect-game.ps1
         tools/detect-game.sh
+        tools/hvp.py
+        tools/hvp1.py
 
     Paths use "/" (works with the Linux unzip) and .sh files are marked as
     executable (0100755).
 
 .EXAMPLE
     .\tools\make_release.ps1
-    .\tools\make_release.ps1 -Version 1.0.0 -OutDir C:\Users\User\Downloads
+    .\tools\make_release.ps1 -Version 1.1.0 -OutDir C:\Users\User\Downloads
 #>
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.1.0",
     [string]$OutDir = (Split-Path -Parent $PSScriptRoot)
 )
 
@@ -43,7 +45,9 @@ $files = @(
     "gui/icon.png",
     "docs/gui.png",
     "tools/detect-game.ps1",
-    "tools/detect-game.sh"
+    "tools/detect-game.sh",
+    "tools/hvp.py",
+    "tools/hvp1.py"
 )
 
 # Source path -> name inside the ZIP (the EXE goes to the root).

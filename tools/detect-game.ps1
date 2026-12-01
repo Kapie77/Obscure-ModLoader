@@ -1,14 +1,18 @@
-# Finds the Obscure 2 folder in the Steam libraries (Windows).
+# Finds an Obscure game folder in the Steam libraries (Windows).
 #
 # Usage:
 #   . "$PSScriptRoot\detect-game.ps1"
-#   $game = Find-Obscure2      # $null when not found
+#   $game = Find-Obscure2      # Obscure 2 (Obscure2.exe), $null when not found
+#   $game = Find-Obscure1      # Obscure 1 (Obscure.exe),   $null when not found
 #
 # Reads the Steam path from the registry and the extra libraries from
-# libraryfolders.vdf, then checks each one for Obscure2.exe.
-function Find-Obscure2 {
+# libraryfolders.vdf, then checks each one for the game executable.
+function Find-ObscureDir {
     [CmdletBinding()]
-    param()
+    param(
+        [Parameter(Mandatory = $true)][string]$Folder,
+        [Parameter(Mandatory = $true)][string]$Exe
+    )
 
     # Returns the path with the real casing from disk (the Steam registry
     # usually stores everything in lowercase).
@@ -78,13 +82,25 @@ function Find-Obscure2 {
         $common = Join-Path $lib 'steamapps\common'
         if (-not (Test-Path $common)) { continue }
         $dir = Get-ChildItem -Path $common -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -ieq 'Obscure2' } |
+            Where-Object { $_.Name -ieq $Folder } |
             Select-Object -First 1
         if (-not $dir) { continue }
-        foreach ($exe in @('Obscure2.exe', 'obscure2.exe')) {
-            if (Test-Path (Join-Path $dir.FullName $exe)) { return $dir.FullName }
+        foreach ($name in @($Exe, $Exe.ToLower())) {
+            if (Test-Path (Join-Path $dir.FullName $name)) { return $dir.FullName }
         }
     }
 
     return $null
+}
+
+function Find-Obscure2 {
+    [CmdletBinding()]
+    param()
+    return Find-ObscureDir -Folder 'Obscure2' -Exe 'Obscure2.exe'
+}
+
+function Find-Obscure1 {
+    [CmdletBinding()]
+    param()
+    return Find-ObscureDir -Folder 'Obscure' -Exe 'Obscure.exe'
 }
