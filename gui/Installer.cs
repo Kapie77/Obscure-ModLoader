@@ -792,10 +792,10 @@ namespace ObscureModLoader
                 g.FillRectangle(bar, S(36), S(44), S(4), S(92));
 
             using (SolidBrush white = new SolidBrush(colText))
-                DrawSpaced(g, "OBSCURE 2", fontTitle, white, S(56), S(38), S(7));
+                DrawSpaced(g, "OBSCURE", fontTitle, white, S(56), S(38), S(7));
 
             using (SolidBrush gold = new SolidBrush(colGold))
-                DrawSpaced(g, "MOD LOADER", fontSubtitle, gold, S(58), S(102), S(5));
+                DrawSpaced(g, "1 & 2 MOD LOADER", fontSubtitle, gold, S(58), S(102), S(5));
 
             using (SolidBrush muted = new SolidBrush(colMuted))
                 g.DrawString("load mods without repacking the .hvp", fontTag, muted, (float)S(58), (float)S(128));
