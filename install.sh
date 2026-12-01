@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Installs the Obscure 1 / Obscure 2 Mod Loader into a Linux Steam library
-# (Proton/Wine).
+# Installs the Obscure 1 / Obscure 2 / Final Exam Mod Loader into a Linux Steam
+# library (Proton/Wine).
 #
 # The games are Windows-only; on Linux they run through Proton and the DLL is
 # the same. This script finds the game folder, copies dinput8.dll and creates
@@ -11,6 +11,7 @@
 #   ./install.sh
 #   ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
 #   ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure"
+#   ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Final Exam"
 #   ./install.sh --dll dist/dinput8.dll
 #
 set -euo pipefail
@@ -42,6 +43,7 @@ done
 if [ -z "$GAME_PATH" ]; then
     GAME_PATH="$(find_obscure2 || true)"
     [ -n "$GAME_PATH" ] || GAME_PATH="$(find_obscure1 || true)"
+    [ -n "$GAME_PATH" ] || GAME_PATH="$(find_finalexam || true)"
     if [ -z "$GAME_PATH" ]; then
         cat >&2 <<'EOF'
 error: could not find an Obscure folder automatically.
@@ -49,9 +51,10 @@ error: could not find an Obscure folder automatically.
 Pass the path manually, for example:
   ./install.sh --game-path "$HOME/.steam/steam/steamapps/common/Obscure2"
   ./install.sh --game-path "$HOME/.steam/steam/steamapps/common/Obscure"
+  ./install.sh --game-path "$HOME/.steam/steam/steamapps/common/Final Exam"
 
-You can find it in Steam: Library > Obscure / Obscure 2 > Manage > Properties >
-Installed Files > Browse.
+You can find it in Steam: Library > Obscure / Obscure 2 / Final Exam >
+Manage > Properties > Installed Files > Browse.
 EOF
         exit 1
     fi
@@ -63,8 +66,10 @@ if [ -f "$GAME_PATH/Obscure2.exe" ] || [ -f "$GAME_PATH/obscure2.exe" ]; then
     GAME_LABEL="Obscure 2"
 elif [ -f "$GAME_PATH/Obscure.exe" ] || [ -f "$GAME_PATH/obscure.exe" ]; then
     GAME_LABEL="Obscure 1"
+elif [ -f "$GAME_PATH/final_exam.exe" ] || [ -f "$GAME_PATH/Final_Exam.exe" ]; then
+    GAME_LABEL="Final Exam"
 else
-    echo "error: neither Obscure.exe nor Obscure2.exe was found in '$GAME_PATH'." >&2
+    echo "error: neither Obscure.exe, Obscure2.exe nor final_exam.exe was found in '$GAME_PATH'." >&2
     echo "       Use --game-path to point to the right folder." >&2
     exit 1
 fi
@@ -95,6 +100,10 @@ EOF
     exit 1
 fi
 
+if pgrep -f "final_exam\.exe" >/dev/null 2>&1; then
+    echo "error: $GAME_LABEL is running. Close the game before installing." >&2
+    exit 1
+fi
 if pgrep -f "Obscure2?\.exe" >/dev/null 2>&1; then
     echo "error: $GAME_LABEL is running. Close the game before installing." >&2
     exit 1
@@ -148,6 +157,10 @@ if [ "$GAME_LABEL" = "Obscure 1" ]; then
     echo "  ~mods/My Mod/_common/gdatas.ini"
     echo "  ~mods/My Mod/_levels/a/a000/a000_npc/bark01.png"
     echo "  ~mods/My Mod/_videopc/cin01.bik"
+elif [ "$GAME_LABEL" = "Final Exam" ]; then
+    echo "  ~mods/My Mod/common/fonts/carton_six.ttf"
+    echo "  ~mods/My Mod/common/ui/textures_hd/arrow.hvt"
+    echo "  ~mods/My Mod/common/videos/dash.ogv"
 else
     echo "  ~mods/My Mod/menus/pause_pc.xmc"
     echo "  ~mods/HD Textures/characters/human.hoe"

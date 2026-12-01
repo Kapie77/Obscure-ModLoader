@@ -3,16 +3,18 @@
 **English** | [Português](README.pt.md)
 
 Loads modified files straight from a `~mods` folder, **without extracting,
-editing and repacking the `.hvp` archives**, for **Obscure 1 and Obscure 2**.
-Each mod lives in its own folder, mirroring the game's file structure.
+editing and repacking the `.hvp` archives**, for **Obscure 1, Obscure 2 and
+Final Exam**. Each mod lives in its own folder, mirroring the game's file
+structure.
 
-It works with textures, fonts, sounds, screens, **`.bik` videos** (intros, logo,
-menu background, cutscenes) and **loose textures** (`.png`/`.tga`/`.bmp`)
-extracted from `.dic`/`.dip` — no need to repack the container.
+It works with textures, fonts, sounds, screens, videos (`.bik` for the Obscure
+games, `.ogv` for Final Exam) and **loose textures** (`.png`/`.tga`/`.bmp`)
+extracted from the Obscure `.dic`/`.dip` containers — no need to repack the
+container.
 
 No game file is modified. The only thing installed is a `dinput8.dll` in the
 game folder (acting as a proxy for the original DirectInput8). The same DLL
-works for both games and picks the right profile from the executable name.
+works for all three games and picks the right profile from the executable name.
 
 ---
 
@@ -22,6 +24,7 @@ works for both games and picks the right profile from the executable name.
 |--------------------------|:------:|
 | Obscure 1                |   ✅   |
 | Obscure 2                |   ✅   |
+| Final Exam               |   ✅   |
 
 ## Installation
 
@@ -32,8 +35,8 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
 ![Installer](docs/gui.png)
 
 - the game folder is found automatically in every Steam library (Obscure 2
-  first, then Obscure 1); use **Browse...** or drag the folder onto the window
-  to install into the other game;
+  first, then Obscure 1, then Final Exam); use **Browse...** or drag the folder
+  onto the window to install into another game;
 - **INSTALL** copies `dinput8.dll` and creates `~mods`;
 - **Uninstall** removes the DLL and keeps `~mods` (tick the checkbox to delete
   the mods too);
@@ -60,11 +63,12 @@ From the release ZIP (no Rust needed):
 
 It copies the ready-made `dist\dinput8.dll` into the game folder and creates
 the `~mods` folder. The game is detected automatically (Obscure 2 first, then
-Obscure 1); to point somewhere else:
+Obscure 1, then Final Exam); to point somewhere else:
 
 ```powershell
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure"
+.\install.ps1 -GamePath "D:\Steam\steamapps\common\Final Exam"
 ```
 
 To uninstall:
@@ -92,6 +96,7 @@ contains the game executable, and create a `~mods` folder next to it:
 ```
 ...\steamapps\common\Obscure2\     (Obscure2.exe)
 ...\steamapps\common\Obscure\      (Obscure.exe)
+...\steamapps\common\Final Exam\   (final_exam.exe)
 ```
 
 > Obscure 2 already uses `d3d9.dll` (dxwrapper). There is no conflict:
@@ -117,6 +122,7 @@ Command line:
 ./install.sh            # finds the game automatically (native Steam, Flatpak, Snap, extra libraries)
 # or: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure2"
 # or: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Obscure"
+# or: ./install.sh --game-path "/mnt/games/SteamLibrary/steamapps/common/Final Exam"
 ```
 
 > The release ZIP keeps the executable bit of the `.sh` files. If your unzip
@@ -124,8 +130,8 @@ Command line:
 
 `install.sh`:
 
-- searches for `Obscure2` and `Obscure` in every Steam Library (including those
-  listed in `libraryfolders.vdf`, and the Flatpak/Snap paths);
+- searches for `Obscure2`, `Obscure` and `Final Exam` in every Steam Library
+  (including those listed in `libraryfolders.vdf`, and the Flatpak/Snap paths);
 - copies `dist/dinput8.dll` (or builds/uses the build in `target/`), backs up the
   existing `dinput8.dll` and creates `~mods` + `modloader.ini`;
 - prints the launch option you need to paste into Steam at the end.
@@ -162,7 +168,8 @@ preserved, which matters on case-sensitive filesystems.
 
 **Every subfolder of `~mods` is one mod.** Inside it you mirror the game's file
 structure — exactly the path inside the `.hvp`, **without** the `data\` prefix
-the engine uses internally.
+the engine uses internally (Final Exam stores the paths with forward slashes,
+which also work).
 
 ### Obscure 2
 
@@ -200,11 +207,33 @@ Obscure\
         └─ _texts\en.lng
 ```
 
+### Final Exam
+
+```
+Final Exam\
+├─ final_exam.exe
+├─ data.hvp
+├─ load.hvp
+├─ cache.hvp
+└─ ~mods\
+    ├─ modloader.ini
+    ├─ My Mod\
+    │   ├─ common\fonts\carton_six.ttf
+    │   ├─ common\shaders\glass.zfx
+    │   └─ common\ui\textures_hd\arrow.hvt
+    └─ Another Mod\
+        └─ common\videos\dash.ogv
+```
+
+Final Exam (the Zoe engine) uses forward-slash paths internally, but a mod can
+use `\` or `/` — both are normalized. Use `tools/hvpfe.py` to see the exact
+paths and extract files.
+
 The internal path is exactly the file's path inside the `.hvp` — what
-`tools/hvp1.py` (Obscure 1) or `tools/hvp.py` (Obscure 2) shows. If you
-extracted the whole archive and got an `extracted\_common\...`,
-`extracted\menus\...` folder, just **drag that whole folder** into `~mods` and
-it becomes a mod.
+`tools/hvp1.py` (Obscure 1), `tools/hvp.py` (Obscure 2) or `tools/hvpfe.py`
+(Final Exam) shows. If you extracted the whole archive and got an
+`extracted\_common\...`, `extracted\menus\...` or `extracted\common\...`
+folder, just **drag that whole folder** into `~mods` and it becomes a mod.
 
 ### Names with the `.hvp` (optional)
 
@@ -221,10 +250,11 @@ The `data\` prefix the engine uses internally also works:
 ```
 ~mods\My Mod\data\menus\pause_pc.xmc         ==  ~mods\My Mod\menus\pause_pc.xmc
 ~mods\My Mod\data\_common\gdatas.ini         ==  ~mods\My Mod\_common\gdatas.ini
+~mods\My Mod\data\common\fonts\carton_six.ttf ==  ~mods\My Mod\common\fonts\carton_six.ttf
 ```
 
 The recognized archive folder names are `datapack`, `cachpack`, `loadpack`,
-`strmpack` and `kinepack`.
+`strmpack`, `kinepack`, plus `data`/`load`/`cache` for Final Exam.
 
 ### Priority and conflicts
 
@@ -257,16 +287,18 @@ The easiest way: enable `trace` in `modloader.ini`, launch the game and look in
 ```
     open: data\menus\font_mkabel12.xmc
     open: data\_common\gdatas.ini
+    open: common\fonts\carton_six.ttf  (flags 0)
 ```
 
-The mod path is that one without `data\` (or with it, either works).
+The mod path is that one without `data\` (or with it, either works). For Final
+Exam the loader also strips the `load\`/`cache\` archive names.
 
 ---
 
 ## `modloader.ini`
 
 Lives at `~mods\modloader.ini` (optional — without it everything stays enabled).
-The same file works for both games.
+The same file works for all three games.
 
 ```ini
 ; 0 disables the mod loader entirely
@@ -278,10 +310,10 @@ log     = 1
 ; 1 logs EVERY file the game opens (useful to discover paths)
 trace   = 0
 
-; 0 disables only .bik video replacement (the rest of the mod keeps working)
+; 0 disables only video replacement (Bink for Obscure, .ogv for Final Exam)
 videos  = 1
 
-; 0 disables only loose .png/.tga/.bmp textures (the rest of the mod keeps working)
+; 0 disables only loose .png/.tga/.bmp textures (Obscure only)
 textures = 1
 ```
 
@@ -309,10 +341,17 @@ Normal flow:
      a whole archive (`obscure-hvp extract datapack.hvp extracted`). Note that
      obscure-hvp currently targets the Obscure 2 format; for Obscure 1 use
      `tools/hvp1.py`.
+   - Final Exam (HVP version 5, `data.hvp` is ~815 MB, LZO or raw entries):
+     ```
+     python tools\hvpfe.py info    "C:\...\Final Exam\data.hvp"
+     python tools\hvpfe.py list    "C:\...\Final Exam\data.hvp" "common/shaders/"
+     python tools\hvpfe.py extract "C:\...\Final Exam\data.hvp" common/shaders/glass.zfx out\glass.zfx
+     ```
+     The extracted file is already decompressed — that is what goes in `~mods`.
 2. **Edit** the file.
 3. **Copy** it to `~mods\<Mod Name>\<same path>` — done, no repacking needed.
 
-### Loose textures (`.png`, `.tga`, `.bmp`) — recommended
+### Loose textures (`.png`, `.tga`, `.bmp`) — Obscure 1 and 2
 
 The *Obscure Texture Tool* extracts each texture from a `.dic`/`.dip` as
 `<name>.png` inside a folder named after the container. Drop that folder
@@ -350,11 +389,17 @@ every applied texture and the generated file.
 If you prefer the old flow, it still works: rebuild the whole `.dic`/`.dip` in
 the tool and drop the finished file into the mod folder.
 
-### Videos (`.bik`)
+> **Final Exam** does not use `.dic`/`.dip`: its textures are `.hvt`
+> dictionaries. Loose-image baking is therefore disabled for that game, but you
+> can still replace a whole `.hvt` file (extract it with `tools/hvpfe.py` and
+> drop it in `~mods\My Mod\common\...\name.hvt`), which the path hook serves
+> like any other file.
 
-Videos are opened by handle, so only the file name matters (the folder is
-ignored). Obscure 2 stores them under `kines/videospc`; Obscure 1 stores them
-under `_videopc`:
+### Videos
+
+**Obscure 1 / 2 (`.bik`)** — opened by handle, so only the file name matters
+(the folder is ignored). Obscure 2 stores them under `kines/videospc`; Obscure 1
+stores them under `_videopc`:
 
 ```
 Obscure 2:
@@ -375,42 +420,63 @@ python tools\hvp1.py list "C:\...\Obscure\kinepack.hvp"  "_videopc/"
 The video must be **Bink 1** (`BIKi`/`BIKb` at the start of the file), which is
 the game's format — the Wii version's `.bik` files, for example, work.
 
+**Final Exam (`.ogv`)** — the videos are ordinary `.ogv` files inside
+`data.hvp` and are opened through the normal path, so the Bink hook is not used
+at all. Replace them like any other file:
+
+```
+~mods\My Mod\common\videos\dash.ogv
+```
+
+List them with `python tools\hvpfe.py list "C:\...\Final Exam\data.hvp" common/videos/`.
+The file must be a Theora `.ogv` (the engine's format).
+
 ---
 
 ## How it works (technical)
 
-Both executables import **only** `DirectInput8Create` from `DINPUT8.dll` (and
-`_BinkOpen@8` from `binkw32.dll`), so the proxy is trivial and needs no `.ini`
-or launcher.
+The executables import **only** `DirectInput8Create` from `DINPUT8.dll` (and,
+for the Obscure games, `_BinkOpen@8` from `binkw32.dll`), so the proxy is
+trivial and needs no `.ini` or launcher.
 
 When the DLL loads, it picks the game profile from the host executable name
-(`Obscure.exe` → Obscure 1, `Obscure2.exe` → Obscure 2). **Any other host is
-ignored**: the loader stays inert, without hooks or logging.
+(`Obscure.exe` → Obscure 1, `Obscure2.exe` → Obscure 2, `final_exam.exe` →
+Final Exam). **Any other host is ignored**: the loader stays inert, without
+hooks or logging.
 
 Then it:
 
 1. scans `~mods` and builds an `internal path -> file` index (each subfolder is
    one mod; conflicts are resolved by the last one in alphabetical order);
-2. installs a 5-byte *inline hook* at `CZFile::Open`:
+2. installs an *inline hook* at the engine's file-open function:
 
-   | Game       | Executable     | `CZFile::Open` VA |
-   |------------|----------------|:-----------------:|
-   | Obscure 1  | `Obscure.exe`  | `0x00570410`      |
-   | Obscure 2  | `Obscure2.exe` | `0x005935E0`      |
+   | Game       | Executable      | Hook target   | Stolen prologue               |
+   |------------|-----------------|:-------------:|-------------------------------|
+   | Obscure 1  | `Obscure.exe`   | `0x00570410`  | `55 8B EC 6A FF` (5 bytes)    |
+   | Obscure 2  | `Obscure2.exe`  | `0x005935E0`  | `55 8B EC 6A FF` (5 bytes)    |
+   | Final Exam | `final_exam.exe`| `0x00C505F0`  | `55 8B EC 81 EC 08 01 00 00` (9 bytes) |
 
-For every read open (`mode == 1`):
+For every **read** open:
 
 1. the path is normalized to the internal key (`data\menus\pause_pc.xmc` →
    `menus\pause_pc.xmc`);
-2. if the key exists in the index, the argument pointer is swapped for the
-   absolute path of the mod file;
-3. the engine cannot find that key in the `.hvp` directory tree and falls back
-   to `_fopen(path)`, which opens the mod file.
+2. if the key exists in the index, the path pointer is swapped for the absolute
+   path of the mod file;
+3. the engine cannot find that key in the `.hvp` directory tree and opens the
+   mod file with `CreateFileA`.
+
+Obscure 1/2 call `CZFile::Open` with the path on the stack and `mode == 1` for
+reads. Final Exam's file factory (`0x00C505F0`) receives the path in `eax`, an
+open kind (`1` = file) and a flags mask on the stack; `flags & 1` marks
+write/read-write opens, so only read opens (`kind == 1`, `flags & 1 == 0`) are
+substituted. The path then reaches `CreateFileA` through the physical
+(`FUN_00C60DF0`, flags 4) or buffered (`FUN_00C61420`, flags 2) reader — an
+absolute path works in both.
 
 The image base is read from the loaded PE (not assumed to be `0x400000`), and
 the RVA is subtracted with overflow checks. If the hard-coded address does not
-match the prologue `55 8B EC 6A FF`, the loader scans `.text` with a per-game
-masked signature (unique in each executable) and uses the match instead.
+match the prologue above, the loader scans `.text` with a per-game masked
+signature (unique in each executable) and uses the match instead.
 
 Everything is done with a trampoline + thunk generated in memory; the game's
 original bytes are never written to disk. The index is built once per run —
@@ -418,16 +484,19 @@ add/remove mods and restart the game.
 
 ### Archive formats
 
-| Game      | Format                                                        |
-|-----------|---------------------------------------------------------------|
-| Obscure 1 | `HV PackFile\0`, **big-endian**, named tree, **zlib** payloads |
-| Obscure 2 | little-endian CRC-keyed directory, raw or **LZO1X** payloads   |
+| Game        | Format                                                              |
+|-------------|---------------------------------------------------------------------|
+| Obscure 1   | `HV PackFile\0`, **big-endian**, named tree, **zlib** payloads       |
+| Obscure 2   | little-endian CRC-keyed directory, raw or **LZO1X** payloads         |
+| Final Exam  | version 5 (LE magic `00 00 05 00`): names blob + 28-byte entries, raw or **LZO1X**, directories as kind 4 |
 
 For Obscure 1 the directory size stored in the header is relative to the end of
 the header (+ 8-byte checksums when minor version is 1). The loader parses it
 into a lower-case path map and inflates entries with the Rust `flate2` backend.
+`tools/hvpfe.py` implements the Final Exam directory walk (root entry is a
+directory; each child points at its first child index).
 
-### Video hook (`.bik`)
+### Video hook (`.bik`, Obscure only)
 
 Video does not go through `CZFile::Open`: the engine opens `KINEPACK.HVP`, seeks
 to the video entry and calls `BinkOpen(handle, 0x804000)`. That is why the mod
@@ -466,17 +535,22 @@ preserved. Both games use the same `src/texture.rs` parser.
 
 ### Compatibility
 
-The hook validates the prologue (`55 8B EC 6A FF`) before patching. If Steam
-updates an executable and the address changes, the loader tries the per-game
-signature first. If neither works, the log shows:
+The hook validates the game's prologue (`55 8B EC 6A FF` for Obscure 1/2,
+`55 8B EC 81 EC 08 01 00 00` for Final Exam) before patching. If Steam updates
+an executable and the address changes, the loader tries the per-game signature
+first. If neither works, the log shows:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
 ```
 
-and the game runs normally, just without mods. In that case the `CZFile::Open`
-function must be located again and `czfile_open_va()` / `signature()` updated in
-`src/lib.rs`.
+and the game runs normally, just without mods. In that case the file-open
+function must be located again and `hook_va()` / `signature()` / `prologue()`
+updated in `src/lib.rs`.
+
+Unknown executables are ignored on purpose: the DLL only acts when the host is
+`Obscure.exe`, `Obscure2.exe` or `final_exam.exe`, so dropping it next to
+another game does nothing.
 
 ---
 
@@ -488,7 +562,9 @@ function must be located again and `czfile_open_va()` / `signature()` updated in
 - The index is built at startup: **restart the game** after adding or removing
   mods.
 - Videos are identified by their position in `KINEPACK.HVP`; if a game ever
-  opens video from another `.hvp`, the hook needs to be extended.
+  opens video from another `.hvp`, the hook needs to be extended. This applies
+  to the Obscure `.bik` hook only — Final Exam `.ogv` videos go through the
+  normal path hook.
 - Loose textures only replace **mip 0**; the smaller mips stay original (same
   behavior as the tool). Since the mip 0 size is fixed, the image is resized to
   the original dimensions.
@@ -497,6 +573,13 @@ function must be located again and `czfile_open_va()` / `signature()` updated in
   (`.dic`). Obscure 1 accepts any container folder.
 - The rebuilt container is written to `~mods\.cache\` the first time the game
   opens it; if you edit the image, restart the game (the cache is rewritten).
+- **Final Exam:** textures are `.hvt` dictionaries, not `.dic`/`.dip`, so loose
+  PNG/TGA/BMP baking is disabled for this game. Replace the whole `.hvt` file
+  instead (extract with `tools/hvpfe.py` and drop it in the mod folder).
+- **Final Exam:** only read opens (`kind == 1`, `flags & 1 == 0`) are
+  redirected; write/read-write opens keep the original path. Assets are mostly
+  loaded lazily, so a full `trace = 1` log only appears after the game finishes
+  its (long) boot.
 
 ---
 
@@ -522,16 +605,18 @@ build.sh            cross-compiles for 32-bit Windows (Linux, mingw-w64)
 dist/dinput8.dll    ready-made DLL (no build needed)
 tools/hvp.py        Obscure 2 .hvp reader + LZO1X decompressor (list/extract/dump)
 tools/hvp1.py       Obscure 1 .hvp reader + zlib (list/extract/dump/info)
+tools/hvpfe.py      Final Exam .hvp (v5) reader + LZO1X (info/list/extract/dump)
 tools/parse_hvp.py  raw inspection of an .hvp header
 tools/imports.py    PE import table dump
 tools/exports.py    PE export table dump
 tools/build-gui.ps1 builds ObscureModLoader.exe (uses the .NET Framework csc)
-tools/detect-game.ps1 / detect-game.sh  find Obscure 1 / Obscure 2 in the Steam libraries
+tools/detect-game.ps1 / detect-game.sh  find Obscure 1 / Obscure 2 / Final Exam in the Steam libraries
 tools/make_release.ps1    builds the release ZIP (Windows + Linux)
 ```
 
-The installer background is an Obscure 2 artwork; all game assets remain the
-property of their respective owners.
+The loader is one DLL with three game profiles; the GUI installer detects all
+three. The installer background is an Obscure 2 artwork; all game assets remain
+the property of their respective owners.
 
 Manual build (Windows):
 

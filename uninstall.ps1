@@ -1,16 +1,17 @@
 <#
 .SYNOPSIS
-    Removes the Obscure 1 / Obscure 2 Mod Loader (dinput8.dll and, optionally,
-    ~mods).
+    Removes the Obscure 1 / Obscure 2 / Final Exam Mod Loader (dinput8.dll and,
+    optionally, ~mods).
 
 .DESCRIPTION
     The game folder is detected automatically when -GamePath is not given
-    (Obscure 2 first, then Obscure 1).
+    (Obscure 2 first, then Obscure 1, then Final Exam).
 
 .EXAMPLE
     .\uninstall.ps1
     .\uninstall.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
     .\uninstall.ps1 -GamePath "D:\Steam\steamapps\common\Obscure" -RemoveMods
+    .\uninstall.ps1 -GamePath "D:\Steam\steamapps\common\Final Exam"
 #>
 param(
     [string]$GamePath = "",
@@ -25,7 +26,7 @@ if (Test-Path $detect) { . $detect }
 
 function Test-GameDir([string]$dir) {
     if (-not $dir) { return $false }
-    foreach ($name in @("Obscure.exe", "obscure.exe", "Obscure2.exe", "obscure2.exe")) {
+    foreach ($name in @("Obscure.exe", "obscure.exe", "Obscure2.exe", "obscure2.exe", "final_exam.exe", "Final_Exam.exe")) {
         if (Test-Path (Join-Path $dir $name)) { return $true }
     }
     return $false
@@ -35,6 +36,9 @@ function Get-GameLabel([string]$dir) {
     foreach ($name in @("Obscure.exe", "obscure.exe")) {
         if (Test-Path (Join-Path $dir $name)) { return "Obscure 1" }
     }
+    foreach ($name in @("final_exam.exe", "Final_Exam.exe")) {
+        if (Test-Path (Join-Path $dir $name)) { return "Final Exam" }
+    }
     return "Obscure 2"
 }
 
@@ -42,15 +46,16 @@ if (-not (Test-GameDir $GamePath)) {
     $found = $null
     if (Get-Command Find-Obscure2 -ErrorAction SilentlyContinue) { $found = Find-Obscure2 }
     if (-not $found -and (Get-Command Find-Obscure1 -ErrorAction SilentlyContinue)) { $found = Find-Obscure1 }
+    if (-not $found -and (Get-Command Find-FinalExam -ErrorAction SilentlyContinue)) { $found = Find-FinalExam }
     if (-not $found) {
-        throw "Obscure.exe / Obscure2.exe was not found. Use -GamePath to point to the right folder."
+        throw "Obscure.exe / Obscure2.exe / final_exam.exe was not found. Use -GamePath to point to the right folder."
     }
     $GamePath = $found
 }
 
 $gameLabel = Get-GameLabel $GamePath
 
-foreach ($proc in @("Obscure", "Obscure2")) {
+foreach ($proc in @("Obscure", "Obscure2", "final_exam")) {
     if (Get-Process $proc -ErrorAction SilentlyContinue) {
         throw "Close $gameLabel before uninstalling."
     }

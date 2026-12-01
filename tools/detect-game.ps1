@@ -104,3 +104,9 @@ function Find-Obscure1 {
     param()
     return Find-ObscureDir -Folder 'Obscure' -Exe 'Obscure.exe'
 }
+
+function Find-FinalExam {
+    [CmdletBinding()]
+    param()
+    return Find-ObscureDir -Folder 'Final Exam' -Exe 'final_exam.exe'
+}

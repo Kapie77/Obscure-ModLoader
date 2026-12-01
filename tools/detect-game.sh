@@ -7,6 +7,7 @@
 #   . "$(dirname "$0")/tools/detect-game.sh"
 #   game="$(find_obscure2 || true)"   # Obscure 2 (Obscure2.exe)
 #   game="$(find_obscure1 || true)"   # Obscure 1 (Obscure.exe)
+#   game="$(find_finalexam || true)"  # Final Exam (final_exam.exe)
 #
 # Works with native Steam, the Flatpak build and the Snap build.
 
@@ -80,4 +81,8 @@ find_obscure2() {
 
 find_obscure1() {
     find_obscure_dir "obscure" "Obscure.exe"
+}
+
+find_finalexam() {
+    find_obscure_dir "final exam" "final_exam.exe"
 }

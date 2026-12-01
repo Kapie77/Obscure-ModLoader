@@ -16,16 +16,17 @@
         tools/detect-game.sh
         tools/hvp.py
         tools/hvp1.py
+        tools/hvpfe.py
 
     Paths use "/" (works with the Linux unzip) and .sh files are marked as
     executable (0100755).
 
 .EXAMPLE
     .\tools\make_release.ps1
-    .\tools\make_release.ps1 -Version 1.1.0 -OutDir C:\Users\User\Downloads
+    .\tools\make_release.ps1 -Version 1.2.0 -OutDir C:\Users\User\Downloads
 #>
 param(
-    [string]$Version = "1.1.0",
+    [string]$Version = "1.2.0",
     [string]$OutDir = (Split-Path -Parent $PSScriptRoot)
 )
 
@@ -47,7 +48,8 @@ $files = @(
     "tools/detect-game.ps1",
     "tools/detect-game.sh",
     "tools/hvp.py",
-    "tools/hvp1.py"
+    "tools/hvp1.py",
+    "tools/hvpfe.py"
 )
 
 # Source path -> name inside the ZIP (the EXE goes to the root).

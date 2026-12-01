@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Graphical installer for the Obscure 1 / Obscure 2 Mod Loader on Linux
-# (Steam/Proton).
+# Graphical installer for the Obscure 1 / Obscure 2 / Final Exam Mod Loader on
+# Linux (Steam/Proton).
 #
 # Uses zenity (GNOME, Steam Deck) or kdialog (KDE). If neither is available,
 # it falls back to the command line installer.
@@ -10,6 +10,7 @@
 #   ./install-gui.sh
 #   ./install-gui.sh --game-path "/path/to/Obscure2"
 #   ./install-gui.sh --game-path "/path/to/Obscure"
+#   ./install-gui.sh --game-path "/path/to/Final Exam"
 #
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -78,9 +79,9 @@ gui_yesno() {
 gui_pick_folder() {
     if [ "$GUI" = "zenity" ]; then
         zenity "${ICON_ARGS[@]}" --file-selection --directory \
-            --title="Select the Obscure folder (the one with Obscure.exe or Obscure2.exe)"
+            --title="Select the game folder (the one with Obscure.exe, Obscure2.exe or final_exam.exe)"
     else
-        kdialog --title "Select the Obscure folder" --getexistingdirectory "$HOME"
+        kdialog --title "Select the game folder" --getexistingdirectory "$HOME"
     fi
 }
 
@@ -161,6 +162,7 @@ fi
 if [ -z "$GAME" ]; then
     GAME="$(find_obscure2 || true)"
     [ -n "$GAME" ] || GAME="$(find_obscure1 || true)"
+    [ -n "$GAME" ] || GAME="$(find_finalexam || true)"
 fi
 if [ -z "$GAME" ]; then
     GAME="$(gui_pick_folder)" || exit 0
@@ -170,6 +172,8 @@ GAME="${GAME%/}"
 game_label() {
     if [ -f "$1/Obscure2.exe" ] || [ -f "$1/obscure2.exe" ]; then
         printf 'Obscure 2'
+    elif [ -f "$1/final_exam.exe" ] || [ -f "$1/Final_Exam.exe" ]; then
+        printf 'Final Exam'
     else
         printf 'Obscure 1'
     fi
@@ -180,8 +184,9 @@ game_label() {
 # ---------------------------------------------------------------------------
 while :; do
     if [ ! -f "$GAME/Obscure.exe" ] && [ ! -f "$GAME/obscure.exe" ] && \
-       [ ! -f "$GAME/Obscure2.exe" ] && [ ! -f "$GAME/obscure2.exe" ]; then
-        printf -v msg 'Obscure.exe / Obscure2.exe was not found in:\n%s\n\nPick the folder that contains the game executable.' "$GAME"
+       [ ! -f "$GAME/Obscure2.exe" ] && [ ! -f "$GAME/obscure2.exe" ] && \
+       [ ! -f "$GAME/final_exam.exe" ] && [ ! -f "$GAME/Final_Exam.exe" ]; then
+        printf -v msg 'Obscure.exe / Obscure2.exe / final_exam.exe was not found in:\n%s\n\nPick the folder that contains the game executable.' "$GAME"
         gui_error "Folder not valid" "$msg"
         GAME="$(gui_pick_folder)" || exit 0
         GAME="${GAME%/}"

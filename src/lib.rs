@@ -1,11 +1,19 @@
-//! Obscure 1 / Obscure 2 loose-file mod loader.
+//! Obscure 1 / Obscure 2 / Final Exam loose-file mod loader.
 //!
-//! Installed as a `dinput8.dll` proxy. It patches `CZFile::Open` inside the
-//! game executable so that any asset the engine requests is first looked up in
-//! `<game>\~mods\<mod>\<same relative path>`. When a mod file exists, its
-//! absolute path is handed to the engine instead. The archive lookup then
-//! fails (the `~mods` component is not in any `.hvp` directory tree) and the
-//! engine falls back to `_fopen` on the path we supplied.
+//! Installed as a `dinput8.dll` proxy. It patches the engine's file-open
+//! function inside the game executable so that any asset the engine requests is
+//! first looked up in `<game>\~mods\<mod>\<same relative path>`. When a mod file
+//! exists, its absolute path is handed to the engine instead. The archive
+//! lookup then fails (the `~mods` component is not in any `.hvp` directory
+//! tree) and the engine falls back to a plain `CreateFileA` on the path we
+//! supplied.
+//!
+//! * Obscure 1 / 2 hook `CZFile::Open` (path on the stack, mode 1 = read).
+//! * Final Exam hooks its file factory (`0x00C505F0`): the path arrives in
+//!   `eax`, the open kind/flags on the stack, and every open ends up in
+//!   `CreateFileA` (verified in `FUN_00C60DF0` / `FUN_00C61420`). Final Exam
+//!   stores its videos as `.ogv` inside `data.hvp`, so the normal path hook
+//!   already covers them; there is no Bink hook for that game.
 //!
 //! Layout:
 //!
@@ -73,15 +81,18 @@ extern "system" {
 // Game profiles
 // ---------------------------------------------------------------------------
 //
-// Both games share the same engine generation: `CZFile::Open` is a __thiscall
-// with the path in `[ebp+8]` (or on the stack, for the hook) and mode 1 = read.
-// The function addresses and archive formats differ, so they are selected by
-// the executable name.
+// Obscure 1 / 2 share the same engine generation: `CZFile::Open` is a
+// __thiscall with the path in `[ebp+8]` (or on the stack, for the hook) and
+// mode 1 = read. Final Exam is the Zoe engine: its file factory takes the path
+// in `eax`, an open kind (1 = file) plus flags on the stack, and reads use
+// flags 2 (buffered) or 4 (streamed). Addresses, calling conventions and
+// archive formats differ, so they are selected by the executable name.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Game {
     Obscure1,
     Obscure2,
+    FinalExam,
 }
 
 impl Game {
@@ -94,6 +105,7 @@ impl Game {
         match stem.as_deref() {
             Some("obscure") => Some(Game::Obscure1),
             Some("obscure2") => Some(Game::Obscure2),
+            Some("final_exam") | Some("finalexam") => Some(Game::FinalExam),
             _ => None,
         }
     }
@@ -102,6 +114,7 @@ impl Game {
         match self {
             Game::Obscure1 => "Obscure 1",
             Game::Obscure2 => "Obscure 2",
+            Game::FinalExam => "Final Exam",
         }
     }
 
@@ -109,19 +122,27 @@ impl Game {
         match self {
             Game::Obscure1 => "Obscure.exe",
             Game::Obscure2 => "Obscure2.exe",
+            Game::FinalExam => "final_exam.exe",
         }
     }
 
-    /// Virtual address of `CZFile::Open` in the preferred image layout.
-    fn czfile_open_va(self) -> usize {
+    fn is_final_exam(self) -> bool {
+        self == Game::FinalExam
+    }
+
+    /// Virtual address of the patched file-open function in the preferred
+    /// image layout (`CZFile::Open` for Obscure, the file factory for Final
+    /// Exam).
+    fn hook_va(self) -> usize {
         match self {
             Game::Obscure1 => 0x0057_0410,
             Game::Obscure2 => 0x0059_35E0,
+            Game::FinalExam => 0x00C5_05F0,
         }
     }
 
-    /// Masked byte pattern of `CZFile::Open`, used when the hard-coded address
-    /// does not match (another build of the same game).
+    /// Masked byte pattern of the hook target, used when the hard-coded
+    /// address does not match (another build of the same game).
     fn signature(self) -> &'static str {
         match self {
             Game::Obscure1 => concat!(
@@ -137,6 +158,19 @@ impl Game {
                 "8B CE E8 ?? ?? ?? ?? 8B 7D 08 3B FB 75 22 39 5D 28 75 52 ",
                 "C7 46 08 D1 07 00 00"
             ),
+            Game::FinalExam => concat!(
+                "55 8B EC 81 EC 08 01 00 00 F7 45 0C 40 00 00 00 53 8B 5D 18 ",
+                "56 57 75 1A 68 04 01 00 00 8D 8D F8 FE FF FF 51 68 90 3F 36 01"
+            ),
+        }
+    }
+
+    /// Bytes replaced by the detour (whole instructions, so the trampoline can
+    /// copy them verbatim).
+    fn prologue(self) -> &'static [u8] {
+        match self {
+            Game::Obscure1 | Game::Obscure2 => &PROLOGUE[..],
+            Game::FinalExam => &PROLOGUE_FINAL_EXAM[..],
         }
     }
 
@@ -148,22 +182,28 @@ impl Game {
 
     /// Loose texture folders are baked into a container only when the folder
     /// looks like a texture package. Obscure 2 names them `*_pc`/`texpc`;
-    /// Obscure 1 containers are plain names such as `a000_npc`.
+    /// Obscure 1 containers are plain names such as `a000_npc`. Final Exam uses
+    /// `.hvt` dictionaries, which are not `.dic`/`.dip`, so loose-image baking
+    /// stays disabled there.
     fn texture_folder_ok(self, leaf: &str) -> bool {
         match self {
             Game::Obscure1 => true,
             Game::Obscure2 => leaf.ends_with("_pc") || leaf == "texpc",
+            Game::FinalExam => false,
         }
     }
 }
 
 /// Bytes replaced by the detour: `push ebp; mov ebp, esp; push -1`.
 const PROLOGUE: [u8; 5] = [0x55, 0x8B, 0xEC, 0x6A, 0xFF];
-const STOLEN_LEN: usize = 5;
+/// `push ebp; mov ebp, esp; sub esp, 0x108` (Final Exam file factory).
+const PROLOGUE_FINAL_EXAM: [u8; 9] = [0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00];
 
 /// Archive names that may show up as an extra folder inside a mod. They are
 /// cosmetic: `~mods\MyMod\datapack\menus\x.xmc` == `~mods\MyMod\menus\x.xmc`.
-const ARCHIVE_DIRS: [&str; 5] = ["datapack", "cachpack", "loadpack", "strmpack", "kinepack"];
+const ARCHIVE_DIRS: [&str; 8] = [
+    "datapack", "cachpack", "loadpack", "strmpack", "kinepack", "data", "load", "cache",
+];
 
 // ---------------------------------------------------------------------------
 // State
@@ -171,7 +211,9 @@ const ARCHIVE_DIRS: [&str; 5] = ["datapack", "cachpack", "loadpack", "strmpack",
 
 static HOOKED: AtomicBool = AtomicBool::new(false);
 static HOOK_TRIED: AtomicBool = AtomicBool::new(false);
-/// Resolved `CZFile::Open` address (preferred VA or signature match).
+/// True when the host is Final Exam (no Bink: videos are `.ogv` files).
+static FINAL_EXAM: AtomicBool = AtomicBool::new(false);
+/// Resolved file-open address (preferred VA or signature match).
 static HOOK_TARGET: AtomicUsize = AtomicUsize::new(0);
 static CTX: OnceLock<Mutex<Ctx>> = OnceLock::new();
 
@@ -662,11 +704,18 @@ impl Ctx {
                 ));
             }
         }
-        lines.push(format!(
-            "videos    : {} entrada(s) no kinepack.hvp, {} .bik de mod(s)",
-            ctx.video_offsets.len(),
-            ctx.video_mods.len()
-        ));
+        if game.is_final_exam() {
+            let ogv = ctx.index.keys().filter(|k| k.ends_with(".ogv")).count();
+            lines.push(format!(
+                "videos    : {ogv} .ogv de mod(s) (hook de caminho, data.hvp)"
+            ));
+        } else {
+            lines.push(format!(
+                "videos    : {} entrada(s) no kinepack.hvp, {} .bik de mod(s)",
+                ctx.video_offsets.len(),
+                ctx.video_mods.len()
+            ));
+        }
         for line in lines {
             ctx.log_line(line);
         }
@@ -1325,17 +1374,85 @@ unsafe fn scan_signature(base: usize, pattern: &str) -> Option<usize> {
         .map(|i| start + i)
 }
 
+/// Detour thunk for Obscure 1 / 2. Entered with `[esp]=ret, [esp+4]=path,
+/// [esp+8]=mode`, `ecx=this`:
+///
+/// ```text
+/// pushfd / push ecx / push edx
+/// mov eax,[esp+0x10]   ; path
+/// mov ecx,[esp+0x14]   ; mode
+/// push ecx / push eax
+/// call redirect
+/// add esp,8
+/// mov [esp+0x10],eax   ; replace the path argument
+/// pop edx / pop ecx / popfd
+/// jmp trampoline
+/// ```
+fn obscure_thunk(redirect: unsafe extern "C" fn(*const u8, i32) -> *const u8) -> Vec<u8> {
+    let mut code: Vec<u8> = vec![
+        0x9C, 0x51, 0x52, // pushfd, push ecx, push edx
+        0x8B, 0x44, 0x24, 0x10, // mov eax,[esp+0x10]
+        0x8B, 0x4C, 0x24, 0x14, // mov ecx,[esp+0x14]
+        0x51, 0x50, // push ecx, push eax
+        0xB8, // mov eax, imm32
+    ];
+    code.extend_from_slice(&(redirect as *const () as usize as u32).to_le_bytes());
+    code.extend_from_slice(&[
+        0xFF, 0xD0, // call eax
+        0x83, 0xC4, 0x08, // add esp,8
+        0x89, 0x44, 0x24, 0x10, // mov [esp+0x10],eax
+        0x5A, 0x59, 0x9D, // pop edx, pop ecx, popfd
+    ]);
+    code
+}
+
+/// Detour thunk for the Final Exam file factory (`0x00C505F0`). Entered with
+/// `eax=path`, `[esp]=ret`, `[esp+4]=kind`, `[esp+8]=flags`:
+///
+/// ```text
+/// pushfd / push eax / push ecx / push edx
+/// mov ecx,[esp+0x14]   ; kind
+/// mov edx,[esp+0x18]   ; flags
+/// push edx / push ecx / push eax
+/// call fe_redirect
+/// add esp,0x0C
+/// mov [esp+0x08],eax   ; new path -> saved eax slot
+/// pop edx / pop ecx / pop eax / popfd
+/// jmp trampoline
+/// ```
+fn final_exam_thunk(
+    redirect: unsafe extern "C" fn(*const u8, u32, u32) -> *const u8,
+) -> Vec<u8> {
+    let mut code: Vec<u8> = vec![
+        0x9C, 0x50, 0x51, 0x52, // pushfd, push eax, push ecx, push edx
+        0x8B, 0x4C, 0x24, 0x14, // mov ecx,[esp+0x14]  (kind)
+        0x8B, 0x54, 0x24, 0x18, // mov edx,[esp+0x18]  (flags)
+        0x52, 0x51, 0x50, // push edx, push ecx, push eax
+        0xB8, // mov eax, imm32
+    ];
+    code.extend_from_slice(&(redirect as *const () as usize as u32).to_le_bytes());
+    code.extend_from_slice(&[
+        0xFF, 0xD0, // call eax
+        0x83, 0xC4, 0x0C, // add esp,0x0C
+        0x89, 0x44, 0x24, 0x08, // mov [esp+0x08],eax
+        0x5A, 0x59, 0x58, 0x9D, // pop edx, pop ecx, pop eax, popfd
+    ]);
+    code
+}
+
 unsafe fn install_hook(game: Game) -> bool {
     let base = GetModuleHandleW(std::ptr::null()) as usize;
     if base == 0 {
         return false;
     }
     let pref = preferred_image_base(base).unwrap_or(0x0040_0000);
-    let Some(rva) = game.czfile_open_va().checked_sub(pref) else {
+    let Some(rva) = game.hook_va().checked_sub(pref) else {
         return false;
     };
+    let prologue = game.prologue();
+    let stolen_len = prologue.len();
     let mut target = base + rva;
-    if std::slice::from_raw_parts(target as *const u8, STOLEN_LEN) != PROLOGUE {
+    if std::slice::from_raw_parts(target as *const u8, stolen_len) != prologue {
         // Different build? The per-game signature is unique and still starts
         // with the same prologue.
         match scan_signature(base, game.signature()) {
@@ -1346,7 +1463,7 @@ unsafe fn install_hook(game: Game) -> bool {
     let src = target as *const u8;
 
     // Refuse to patch anything that is not the expected function.
-    if std::slice::from_raw_parts(src, STOLEN_LEN) != PROLOGUE {
+    if std::slice::from_raw_parts(src, stolen_len) != prologue {
         return false;
     }
     HOOK_TARGET.store(target, Ordering::SeqCst);
@@ -1368,40 +1485,21 @@ unsafe fn install_hook(game: Game) -> bool {
     }
 
     // Trampoline: displaced prologue + jump back.
-    std::ptr::copy_nonoverlapping(src, trampoline, STOLEN_LEN);
-    emit_jmp(trampoline, STOLEN_LEN, target + STOLEN_LEN);
+    std::ptr::copy_nonoverlapping(src, trampoline, stolen_len);
+    emit_jmp(trampoline, stolen_len, target + stolen_len);
 
-    // Thunk (x86), entered with [esp]=ret, [esp+4]=path, [esp+8]=mode, ecx=this:
-    //   pushfd / push ecx / push edx
-    //   mov eax,[esp+0x10]   ; path
-    //   mov ecx,[esp+0x14]   ; mode
-    //   push ecx / push eax
-    //   call redirect
-    //   add esp,8
-    //   mov [esp+0x10],eax   ; replace path argument
-    //   pop edx / pop ecx / popfd
-    //   jmp trampoline
-    let mut code: Vec<u8> = vec![
-        0x9C, 0x51, 0x52, // pushfd, push ecx, push edx
-        0x8B, 0x44, 0x24, 0x10, // mov eax,[esp+0x10]
-        0x8B, 0x4C, 0x24, 0x14, // mov ecx,[esp+0x14]
-        0x51, 0x50, // push ecx, push eax
-        0xB8, // mov eax, imm32
-    ];
-    code.extend_from_slice(&(redirect as *const () as usize as u32).to_le_bytes());
-    code.extend_from_slice(&[
-        0xFF, 0xD0, // call eax
-        0x83, 0xC4, 0x08, // add esp,8
-        0x89, 0x44, 0x24, 0x10, // mov [esp+0x10],eax
-        0x5A, 0x59, 0x9D, // pop edx, pop ecx, popfd
-    ]);
+    let code = if game.is_final_exam() {
+        final_exam_thunk(fe_redirect)
+    } else {
+        obscure_thunk(redirect)
+    };
     std::ptr::copy_nonoverlapping(code.as_ptr(), thunk, code.len());
     emit_jmp(thunk, code.len(), trampoline as usize);
 
     let mut old = 0u32;
     if VirtualProtect(
         target as *mut c_void,
-        STOLEN_LEN,
+        stolen_len,
         PAGE_EXECUTE_READWRITE,
         &mut old,
     ) == 0
@@ -1409,8 +1507,8 @@ unsafe fn install_hook(game: Game) -> bool {
         return false;
     }
     emit_jmp(target as *mut u8, 0, thunk as usize);
-    VirtualProtect(target as *mut c_void, STOLEN_LEN, old, &mut old);
-    FlushInstructionCache(GetCurrentProcess(), target as *const c_void, STOLEN_LEN);
+    VirtualProtect(target as *mut c_void, stolen_len, old, &mut old);
+    FlushInstructionCache(GetCurrentProcess(), target as *const c_void, stolen_len);
 
     HOOKED.store(true, Ordering::SeqCst);
     true
@@ -1499,6 +1597,11 @@ unsafe fn ensure_bink_hook() -> bool {
     }
     if CTX.get().is_none() {
         // Unknown host (or `ensure_init` has not run yet).
+        return false;
+    }
+    if FINAL_EXAM.load(Ordering::Relaxed) {
+        // Final Exam plays `.ogv` files through the normal path hook.
+        BINK_STATUS.store(7, Ordering::Relaxed);
         return false;
     }
     if !VIDEOS_ENABLED.load(Ordering::Relaxed) {
@@ -1735,6 +1838,43 @@ unsafe extern "C" fn redirect(path: *const u8, mode: i32) -> *const u8 {
     path
 }
 
+/// Called from the detour for every Final Exam file factory call.
+///
+/// `kind == 1` is a regular file; `flags & 1` marks write / read-write opens.
+/// Only read opens are substituted so save games and config writes keep using
+/// the original path.
+unsafe extern "C" fn fe_redirect(path: *const u8, kind: u32, flags: u32) -> *const u8 {
+    if path.is_null() || kind != 1 || flags & 1 != 0 {
+        return path;
+    }
+    if !HOOKED.load(Ordering::Relaxed) {
+        return path;
+    }
+    let Some(ctx_mutex) = CTX.get() else {
+        return path;
+    };
+    let Ok(mut ctx) = ctx_mutex.lock() else {
+        return path;
+    };
+    if !ctx.enabled {
+        return path;
+    }
+
+    let raw = CStr::from_ptr(path as *const i8).to_bytes();
+    let Some(key) = normalize_key(raw, &ctx) else {
+        return path;
+    };
+
+    if let Some(found) = ctx.resolve(&key) {
+        return found.narrow.as_ptr() as *const u8;
+    }
+
+    if ctx.trace && ctx.seen.insert(key.clone()) {
+        ctx.log_line(format!("    open: {key}  (flags {flags})"));
+    }
+    path
+}
+
 // ---------------------------------------------------------------------------
 // dinput8 proxy
 // ---------------------------------------------------------------------------
@@ -1815,6 +1955,7 @@ fn ensure_init() {
         return;
     };
     let ctx_mutex = CTX.get_or_init(|| Mutex::new(Ctx::init(game)));
+    FINAL_EXAM.store(game.is_final_exam(), Ordering::Relaxed);
 
     if HOOKED.load(Ordering::Relaxed) || HOOK_TRIED.swap(true, Ordering::SeqCst) {
         return;
@@ -1822,7 +1963,11 @@ fn ensure_init() {
 
     let base = unsafe { GetModuleHandleW(std::ptr::null()) as usize };
     let ok = unsafe { install_hook(game) };
-    let bink = unsafe { ensure_bink_hook() };
+    let bink = if game.is_final_exam() {
+        false
+    } else {
+        unsafe { ensure_bink_hook() }
+    };
 
     if let Ok(mut ctx) = ctx_mutex.lock() {
         ctx.log_line(format!(
@@ -1837,16 +1982,20 @@ fn ensure_init() {
                 "FAILED (prologue mismatch or alloc failure)"
             }
         ));
-        ctx.log_line(format!(
-            "bink hook : {}",
-            if bink {
-                "installed (BinkOpen)"
-            } else if !VIDEOS_ENABLED.load(Ordering::Relaxed) {
-                "desativado (videos = 0)"
-            } else {
-                "pending (binkw32 ainda nao carregada)"
-            }
-        ));
+        if game.is_final_exam() {
+            ctx.log_line("bink hook : n/a (Final Exam usa .ogv)".to_string());
+        } else {
+            ctx.log_line(format!(
+                "bink hook : {}",
+                if bink {
+                    "installed (BinkOpen)"
+                } else if !VIDEOS_ENABLED.load(Ordering::Relaxed) {
+                    "desativado (videos = 0)"
+                } else {
+                    "pending (binkw32 ainda nao carregada)"
+                }
+            ));
+        }
     }
     if bink {
         BINK_LOGGED.store(true, Ordering::SeqCst);
@@ -1883,6 +2032,10 @@ mod tests {
         assert_eq!(
             Game::detect(Some(Path::new(r"C:\Games\Obscure2\Obscure2.exe"))),
             Some(Game::Obscure2)
+        );
+        assert_eq!(
+            Game::detect(Some(Path::new(r"C:\Games\Final Exam\final_exam.exe"))),
+            Some(Game::FinalExam)
         );
         assert_eq!(
             Game::detect(Some(Path::new(r"C:\Games\Other\Something.exe"))),

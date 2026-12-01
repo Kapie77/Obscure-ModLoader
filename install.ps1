@@ -1,18 +1,19 @@
 <#
 .SYNOPSIS
-    Installs the Obscure 1 / Obscure 2 Mod Loader.
+    Installs the Obscure 1 / Obscure 2 / Final Exam Mod Loader.
 
 .DESCRIPTION
     The game folder is detected automatically in the Steam libraries when
-    -GamePath is not given (Obscure 2 first, then Obscure 1). If the source
-    code is present (Cargo.toml) and cargo is installed, it builds and installs
-    the fresh DLL. Otherwise it uses the prebuilt dist\dinput8.dll (the release
-    ZIP case, no Rust needed).
+    -GamePath is not given (Obscure 2 first, then Obscure 1, then Final Exam).
+    If the source code is present (Cargo.toml) and cargo is installed, it builds
+    and installs the fresh DLL. Otherwise it uses the prebuilt dist\dinput8.dll
+    (the release ZIP case, no Rust needed).
 
 .EXAMPLE
     .\install.ps1
     .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
     .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure"
+    .\install.ps1 -GamePath "D:\Steam\steamapps\common\Final Exam"
     .\install.ps1 -SkipBuild
 #>
 param(
@@ -28,7 +29,7 @@ if (Test-Path $detect) { . $detect }
 
 function Test-GameDir([string]$dir) {
     if (-not $dir) { return $false }
-    foreach ($name in @("Obscure.exe", "obscure.exe", "Obscure2.exe", "obscure2.exe")) {
+    foreach ($name in @("Obscure.exe", "obscure.exe", "Obscure2.exe", "obscure2.exe", "final_exam.exe", "Final_Exam.exe")) {
         if (Test-Path (Join-Path $dir $name)) { return $true }
     }
     return $false
@@ -38,6 +39,9 @@ function Get-GameLabel([string]$dir) {
     foreach ($name in @("Obscure.exe", "obscure.exe")) {
         if (Test-Path (Join-Path $dir $name)) { return "Obscure 1" }
     }
+    foreach ($name in @("final_exam.exe", "Final_Exam.exe")) {
+        if (Test-Path (Join-Path $dir $name)) { return "Final Exam" }
+    }
     return "Obscure 2"
 }
 
@@ -46,6 +50,7 @@ if (-not (Test-GameDir $GamePath)) {
     $found = $null
     if (Get-Command Find-Obscure2 -ErrorAction SilentlyContinue) { $found = Find-Obscure2 }
     if (-not $found -and (Get-Command Find-Obscure1 -ErrorAction SilentlyContinue)) { $found = Find-Obscure1 }
+    if (-not $found -and (Get-Command Find-FinalExam -ErrorAction SilentlyContinue)) { $found = Find-FinalExam }
     if ($found) {
         if ($informed) {
             Write-Host "==> '$informed' is not valid; using $found" -ForegroundColor Yellow
@@ -56,7 +61,7 @@ if (-not (Test-GameDir $GamePath)) {
     } else {
         $GamePath = "C:\Program Files (x86)\Steam\steamapps\common\Obscure2"
         if (-not (Test-GameDir $GamePath)) {
-            throw "Obscure.exe / Obscure2.exe was not found. Use -GamePath to point to the right folder, or run ObscureModLoader.exe (graphical installer)."
+            throw "Obscure.exe / Obscure2.exe / final_exam.exe was not found. Use -GamePath to point to the right folder, or run ObscureModLoader.exe (graphical installer)."
         }
     }
 }
@@ -108,7 +113,7 @@ if (-not (Test-Path $dll)) {
     throw "dinput8.dll was not found. Build it with cargo or put the prebuilt DLL in dist\dinput8.dll."
 }
 
-foreach ($proc in @("Obscure", "Obscure2")) {
+foreach ($proc in @("Obscure", "Obscure2", "final_exam")) {
     if (Get-Process $proc -ErrorAction SilentlyContinue) {
         throw "Close $gameLabel before installing."
     }
@@ -151,6 +156,10 @@ if ($gameLabel -eq "Obscure 1") {
     Write-Host "  ~mods\My Mod\_common\gdatas.ini"
     Write-Host "  ~mods\My Mod\_levels\a\a000\a000_npc\bark01.png"
     Write-Host "  ~mods\My Mod\_videopc\cin01.bik"
+} elseif ($gameLabel -eq "Final Exam") {
+    Write-Host "  ~mods\My Mod\common\fonts\carton_six.ttf"
+    Write-Host "  ~mods\My Mod\common\ui\textures_hd\arrow.hvt"
+    Write-Host "  ~mods\My Mod\common\videos\dash.ogv"
 } else {
     Write-Host "  ~mods\My Mod\menus\pause_pc.xmc"
     Write-Host "  ~mods\HD Textures\characters\human.hoe"
