@@ -41,6 +41,7 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+mod hvt;
 mod texture;
 
 use std::collections::{HashMap, HashSet};
@@ -452,6 +453,112 @@ impl Hvp1 {
     }
 }
 
+/// Final Exam `.hvp` (version 5): a names blob followed by 28-byte entries.
+struct Hvp5Entry {
+    kind: u32,
+    offset: u32,
+    csize: u32,
+    usize: u32,
+}
+
+struct Hvp5 {
+    path: PathBuf,
+    /// Lower-case path with forward slashes (`common/ui/...`) -> entry.
+    files: HashMap<String, Hvp5Entry>,
+}
+
+fn le32_at(data: &[u8], off: usize) -> Option<u32> {
+    let b = data.get(off..off + 4)?;
+    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn hvp5_name(names: &[u8], off: usize) -> Option<String> {
+    let rest = names.get(off..)?;
+    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+    Some(String::from_utf8_lossy(&rest[..end]).to_ascii_lowercase())
+}
+
+fn hvp5_walk(
+    raw: &[u8],
+    names: &[u8],
+    count: usize,
+    index: usize,
+    prefix: &str,
+    depth: usize,
+    out: &mut HashMap<String, Hvp5Entry>,
+) -> Option<()> {
+    if depth > 32 || index >= count {
+        return None;
+    }
+    let base = index * 28;
+    if le32_at(raw, base + 4)? != 4 {
+        return None;
+    }
+    let child_count = le32_at(raw, base + 20)? as usize;
+    let first = le32_at(raw, base + 24)? as usize;
+    let end = first.checked_add(child_count)?.min(count);
+    for child in first..end {
+        let off = child * 28;
+        let kind = le32_at(raw, off + 4)?;
+        let name = hvp5_name(names, le32_at(raw, off + 16)? as usize)?;
+        if kind == 4 {
+            let nested = format!("{prefix}{name}/");
+            hvp5_walk(raw, names, count, child, &nested, depth + 1, out)?;
+        } else if !name.is_empty() {
+            out.insert(
+                format!("{prefix}{name}"),
+                Hvp5Entry {
+                    kind,
+                    offset: le32_at(raw, off + 20)?,
+                    csize: le32_at(raw, off + 24)?,
+                    usize: le32_at(raw, off + 12)?,
+                },
+            );
+        }
+    }
+    Some(())
+}
+
+impl Hvp5 {
+    fn open(path: PathBuf) -> Option<Hvp5> {
+        let mut file = std::fs::File::open(&path).ok()?;
+        let mut header = [0u8; 20];
+        file.read_exact(&mut header).ok()?;
+        if &header[0..4] != b"\x00\x00\x05\x00" {
+            return None;
+        }
+        let count = le32_at(&header, 8)? as usize;
+        let names_len = le32_at(&header, 16)? as usize;
+        if count == 0 || count > 1_000_000 || names_len > 64 * 1024 * 1024 {
+            return None;
+        }
+        let mut names = vec![0u8; names_len];
+        file.read_exact(&mut names).ok()?;
+        let mut raw = vec![0u8; count.checked_mul(28)?];
+        file.read_exact(&mut raw).ok()?;
+
+        let mut files = HashMap::new();
+        hvp5_walk(&raw, &names, count, 0, "", 0, &mut files)?;
+        Some(Hvp5 { path, files })
+    }
+
+    fn read(&self, entry: &Hvp5Entry) -> Option<Vec<u8>> {
+        const LIMIT: u32 = 512 * 1024 * 1024;
+        if entry.csize == 0 || entry.csize > LIMIT || entry.usize > LIMIT {
+            return None;
+        }
+        let mut file = std::fs::File::open(&self.path).ok()?;
+        file.seek(SeekFrom::Start(entry.offset as u64)).ok()?;
+        let mut raw = vec![0u8; entry.csize as usize];
+        file.read_exact(&mut raw).ok()?;
+        match entry.kind {
+            0 => Some(raw),
+            1 => texture::lzo1x_decompress(&raw, entry.usize as usize),
+            _ => None,
+        }
+    }
+}
+
 struct Hvp1Parser<'a> {
     data: &'a [u8],
     files: HashMap<String, Hvp1Entry>,
@@ -546,6 +653,7 @@ fn join_name(prefix: &str, name: &str) -> String {
 enum GameArchive {
     V2(Archive),
     V1(Hvp1),
+    V5(Hvp5),
 }
 
 struct Ctx {
@@ -564,6 +672,8 @@ struct Ctx {
     /// Container folder (`texpc_pc`, `levels\a\a000\lvl_pc`, ...) -> loose
     /// textures that should be baked into it on first open.
     loose: HashMap<String, LooseGroup>,
+    /// Final Exam: `.hvt` key -> loose image that should be baked into mip 0.
+    hvt_images: HashMap<String, PathBuf>,
     /// Container key -> rebuilt file handed to the engine.
     rebuilt: HashMap<String, CString>,
     /// Lazily loaded `.hvp` directories (base containers come from here when a
@@ -628,6 +738,11 @@ impl Ctx {
         let video_offsets = read_video_offsets(&game_dir, game);
         let video_mods = collect_video_mods(&index);
         let loose = collect_loose(&index, game);
+        let hvt_images = if game.is_final_exam() {
+            collect_hvt_images(&index)
+        } else {
+            HashMap::new()
+        };
         VIDEOS_ENABLED.store(videos, Ordering::Relaxed);
         TEXTURES_ENABLED.store(textures, Ordering::Relaxed);
 
@@ -640,6 +755,7 @@ impl Ctx {
             video_offsets,
             video_mods,
             loose,
+            hvt_images,
             rebuilt: HashMap::new(),
             archives: None,
             game_prefix,
@@ -701,6 +817,19 @@ impl Ctx {
             } else {
                 lines.push(format!(
                     "texturas  : desativadas (textures = 0) - {loose_files} imagem(ns) ignorada(s)"
+                ));
+            }
+        }
+        if !ctx.hvt_images.is_empty() {
+            if TEXTURES_ENABLED.load(Ordering::Relaxed) {
+                lines.push(format!(
+                    "texturas  : {} .hvt com imagem(ns) solta(s) (Final Exam)",
+                    ctx.hvt_images.len()
+                ));
+            } else {
+                lines.push(format!(
+                    "texturas  : desativadas (textures = 0) - {} .hvt ignorado(s)",
+                    ctx.hvt_images.len()
                 ));
             }
         }
@@ -806,6 +935,8 @@ impl Ctx {
                 }
                 let archive = if self.game.uses_hvp1() {
                     Hvp1::open(path).map(GameArchive::V1)
+                } else if self.game.is_final_exam() {
+                    Hvp5::open(path).map(GameArchive::V5)
                 } else {
                     Archive::open(path).map(GameArchive::V2)
                 };
@@ -835,6 +966,14 @@ impl Ctx {
                 }
                 GameArchive::V1(a) => {
                     if let Some(entry) = a.files.get(rel) {
+                        return a.read(entry);
+                    }
+                }
+                GameArchive::V5(a) => {
+                    // Final Exam v5 archives store forward-slash lower-case
+                    // paths without the engine's `data\` prefix.
+                    let path = rel.replace('\\', "/");
+                    if let Some(entry) = a.files.get(&path) {
                         return a.read(entry);
                     }
                 }
@@ -955,6 +1094,85 @@ impl Ctx {
         for msg in skipped {
             self.log_line(format!("            ignorada {msg}"));
         }
+        self.log_line(format!("            gerado {shown}"));
+        Some(self.rebuilt.get(ckey)?.as_ptr() as *const u8)
+    }
+
+    /// Rebuild a Final Exam `.hvt` with mip 0 replaced by a loose image that
+    /// sits next to it (`background.png` -> `background.hvt`). `None` means no
+    /// loose image for this texture and the caller falls back to the normal
+    /// resolution.
+    fn build_hvt(&mut self, key: &str) -> Option<*const u8> {
+        let ckey = key.strip_prefix("data\\").unwrap_or(key);
+        if !ckey.ends_with(".hvt") {
+            return None;
+        }
+        if let Some(path) = self.rebuilt.get(ckey) {
+            return Some(path.as_ptr() as *const u8);
+        }
+        let image_path = self.hvt_images.get(ckey)?.clone();
+
+        // Whole-file replacement wins as the base; otherwise pull the original
+        // `.hvt` out of `data.hvp`.
+        let own = self
+            .index
+            .get(ckey)
+            .or_else(|| self.index.get(&format!("data\\{ckey}")))
+            .map(|entry| entry.path.clone());
+        let mut data = if let Some(path) = own {
+            std::fs::read(&path).ok()?
+        } else {
+            self.read_container(ckey)?
+        };
+
+        let info = hvt::parse(&data)?;
+        let image = texture::load_image(&image_path)?;
+        let encoded = match hvt::encode(&image, &info) {
+            Some(e) => e,
+            None => {
+                let fmt = String::from_utf8_lossy(&info.format).into_owned();
+                self.log_line(format!("textura   : ignorada {ckey} (formato {fmt} nao suportado)"));
+                return None;
+            }
+        };
+        if encoded.len() != info.mip0_size {
+            self.log_line(format!(
+                "textura   : ignorada {ckey} (tamanho {} != {})",
+                encoded.len(),
+                info.mip0_size
+            ));
+            return None;
+        }
+        let end = info.mip0_offset + info.mip0_size;
+        let Some(dst) = data.get_mut(info.mip0_offset..end) else {
+            self.log_line(format!("textura   : ignorada {ckey} (fora do arquivo)"));
+            return None;
+        };
+        dst.copy_from_slice(&encoded);
+
+        // Serve the rebuilt texture from `<crc>.hvt`; the engine needs a real
+        // path on disk. `.cache` starts with a dot, so it is never a mod.
+        let cache_dir = self.mods_dir.join(".cache");
+        if std::fs::create_dir_all(&cache_dir).is_err() {
+            return None;
+        }
+        let out_path = cache_dir.join(format!("{:08x}.hvt", crc32(ckey.as_bytes())));
+        if std::fs::write(&out_path, &data).is_err() {
+            return None;
+        }
+        let path = CString::new(out_path.to_string_lossy().into_owned()).ok()?;
+        self.rebuilt.insert(ckey.to_string(), path);
+
+        let shown = out_path.display().to_string();
+        self.log_line(format!(
+            "textura   : {ckey}  <-  {} ({}x{})",
+            image_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            info.width,
+            info.height
+        ));
         self.log_line(format!("            gerado {shown}"));
         Some(self.rebuilt.get(ckey)?.as_ptr() as *const u8)
     }
@@ -1229,6 +1447,37 @@ fn collect_loose(index: &HashMap<String, ModFile>, game: Game) -> HashMap<String
             })
             .textures
             .insert(stem.to_string(), entry.path.clone());
+    }
+    out
+}
+
+/// Final Exam: collect loose images that override one `.hvt` each. The image
+/// is matched by path with the extension swapped (`...\background.png` ->
+/// `...\background.hvt`), with the same `data\`/archive prefix stripping used
+/// for `.dic`/`.dip`.
+fn collect_hvt_images(index: &HashMap<String, ModFile>) -> HashMap<String, PathBuf> {
+    let mut out: HashMap<String, PathBuf> = HashMap::new();
+    for (key, entry) in index {
+        let mut rel = key.as_str();
+        loop {
+            match rel.split_once('\\') {
+                Some((first, rest)) if first == "data" || ARCHIVE_DIRS.contains(&first) => {
+                    rel = rest;
+                }
+                _ => break,
+            }
+        }
+        let Some((folder, file)) = rel.rsplit_once('\\') else {
+            continue;
+        };
+        let Some((stem, ext)) = file.rsplit_once('.') else {
+            continue;
+        };
+        if !matches!(ext, "png" | "tga" | "bmp") {
+            continue;
+        }
+        out.entry(format!("{folder}\\{stem}.hvt"))
+            .or_insert_with(|| entry.path.clone());
     }
     out
 }
@@ -1864,6 +2113,14 @@ unsafe extern "C" fn fe_redirect(path: *const u8, kind: u32, flags: u32) -> *con
     let Some(key) = normalize_key(raw, &ctx) else {
         return path;
     };
+
+    // Loose images bake into a rebuilt container/`.hvt` before the normal
+    // lookup, so a mod can ship both a container and individual images.
+    if TEXTURES_ENABLED.load(Ordering::Relaxed) {
+        if let Some(found) = ctx.build_hvt(&key) {
+            return found;
+        }
+    }
 
     if let Some(found) = ctx.resolve(&key) {
         return found.narrow.as_ptr() as *const u8;

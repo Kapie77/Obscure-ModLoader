@@ -7,8 +7,9 @@ editar e recompactar os `.hvp`**, para **Obscure 1, Obscure 2 e Final Exam**.
 Cada mod fica na sua própria pasta, com a mesma estrutura de arquivos do jogo.
 
 Funciona com texturas, fontes, sons, telas, vídeos (`.bik` nos jogos Obscure,
-`.ogv` no Final Exam) e **texturas soltas** (`.png`/`.tga`/`.bmp`) extraídas dos
-containers `.dic`/`.dip` dos Obscure — sem precisar recompactar o container.
+`.ogv` no Final Exam) e **texturas soltas** (`.png`/`.tga`/`.bmp`): basta
+colocar a imagem ao lado do container `.dic`/`.dip` ou do `.hvt` do Final Exam
+que ela substitui — sem recompactar nada.
 
 Nenhum arquivo do jogo é alterado. A única coisa instalada é um `dinput8.dll`
 na pasta do jogo (que funciona como *proxy* do DirectInput8 original). A mesma
@@ -311,7 +312,7 @@ trace   = 0
 ; 0 desliga só a substituição de vídeos (Bink nos Obscure, .ogv no Final Exam)
 videos  = 1
 
-; 0 desliga só as texturas soltas .png/.tga/.bmp (só nos Obscure)
+; 0 desliga só as texturas soltas .png/.tga/.bmp
 textures = 1
 ```
 
@@ -390,10 +391,40 @@ Se preferir o fluxo antigo, também funciona: reconstrua o `.dic`/`.dip` inteiro
 na ferramenta e jogue o arquivo pronto na pasta do mod.
 
 > O **Final Exam** não usa `.dic`/`.dip`: as texturas dele são dicionários
-> `.hvt`. Por isso a aplicação de imagens soltas fica desligada nesse jogo, mas
-> ainda dá para substituir o arquivo `.hvt` inteiro (extraia com o
-> `tools/hvpfe.py` e coloque em `~mods\Meu Mod\common\...\nome.hvt`), que o hook
-> de caminho entrega como qualquer outro arquivo.
+> `.hvt`. Dá para aplicar uma imagem solta do mesmo jeito — veja a seção
+> seguinte — ou substituir o arquivo `.hvt` inteiro, que continua valendo como
+> textura base.
+
+### Texturas soltas — Final Exam (`.hvt`)
+
+O Final Exam guarda cada textura em um `.hvt` dentro do `data.hvp`. Coloque uma
+imagem com o **mesmo caminho e nome** do `.hvt`, mudando só a extensão, e o
+loader reconstrói o mip 0 em memória:
+
+```
+~mods\MenuBackgroundAndTitle\data\common\ui\menu\textures_hd\background.png
+~mods\MenuBackgroundAndTitle\data\common\ui\menu\textures_hd\title.png
+```
+
+Essas duas imagens substituem `common\ui\menu\textures_hd\background.hvt` e
+`...\title.hvt`. O prefixo `data\` é opcional (as duas formas funcionam), e a
+imagem pode ficar em `textures\` se for essa a variante que o jogo carrega.
+
+Regras:
+
+- o `.hvt` pode vir do mod (arquivo inteiro) ou do `data.hvp`; o loader lê,
+  substitui **só o mip 0** e mantém o cabeçalho e os outros mips intactos;
+- a imagem pode ter qualquer tamanho: é redimensionada para o tamanho do `.hvt`;
+- formatos de pixel do `.hvt` suportados: **BGRA**, **BGRX**, **DXT1** (`1TXD`)
+  e **DXT5** (`5TXD`);
+- formatos de imagem são os mesmos: PNG (8 bits, inclusive paleta e cinza), TGA
+  (24/32 bpp, com ou sem RLE) e BMP (24/32 bpp sem compressão);
+- a textura reconstruída é gravada em `~mods\.cache\<crc>.hvt`; o `.hvp` nunca
+  é alterado. O log lista cada textura reconstruída.
+
+Se o jogo estiver configurado para carregar as variantes não-HD, coloque imagens
+nas duas pastas (`textures\` e `textures_hd\`) — cada uma substitui só o seu
+`.hvt`.
 
 ### Vídeos
 
@@ -533,6 +564,25 @@ tamanho/dados de cada mip. `.dic` é big-endian; `.dip` é little-endian (com um
 `u32` extra no começo). Só o mip 0 muda, então o tamanho do container é
 preservado. Os dois jogos usam o mesmo parser em `src/texture.rs`.
 
+### Texturas soltas (`.hvt`, Final Exam)
+
+Mesma ideia, uma textura por arquivo. Antes da busca normal, o loader:
+
+1. vê se a chave é um `.hvt` e se existe uma imagem solta mapeada para ela
+   (`...\nome.png`/`.tga`/`.bmp` → `...\nome.hvt`);
+2. pega os bytes do `.hvt` do mod (arquivo inteiro) ou do `data.hvp` (raw ou
+   LZO1X);
+3. codifica o **mip 0** no formato original (BGRA, BGRX, DXT1 ou DXT5),
+   redimensionando a imagem para as dimensões guardadas;
+4. grava o `.hvt` reconstruído em `~mods\.cache\<crc>.hvt` e entrega esse caminho
+   ao motor.
+
+O `.hvt` é um arquivo em blocos: cabeçalho de 64 bytes (`"HVI "`, formato,
+dimensões, contagem de mips), um bloco `DATA` por mip (`u32 tamanho`, `"DATA"`,
+índice, zero, tamanho dos dados, pixels) e um trailer `END\0`. Só os dados do
+primeiro bloco são regravados, então todos os offsets e o tamanho do arquivo
+continuam iguais. O `src/hvt.rs` implementa o parser e o encoder DXT1/DXT5.
+
 ### Compatibilidade
 
 O hook valida o prólogo do jogo (`55 8B EC 6A FF` no Obscure 1/2,
@@ -574,9 +624,10 @@ outro jogo não faz nada.
   (`.dic`). O Obscure 1 aceita qualquer pasta de container.
 - O container reconstruído é gravado em `~mods\.cache\` na primeira vez que o
   jogo o abre; se você editar a imagem, reinicie o jogo (o cache é regravado).
-- **Final Exam:** as texturas são dicionários `.hvt`, não `.dic`/`.dip`, então a
-  aplicação de PNG/TGA/BMP soltos fica desligada nesse jogo. Substitua o arquivo
-  `.hvt` inteiro (extraia com o `tools/hvpfe.py` e coloque na pasta do mod).
+- **Final Exam:** cada imagem solta substitui exatamente um `.hvt` (mesma pasta
+  e nome). Só o **mip 0** é trocado, com as dimensões e o formato originais;
+  formatos de `.hvt` diferentes de BGRA/BGRX/DXT1/DXT5 são ignorados e
+  registrados no log.
 - **Final Exam:** só aberturas de leitura (`kind == 1`, `flags & 1 == 0`) são
   redirecionadas; aberturas de escrita/leitura-escrita mantêm o caminho original.
   Os assets são carregados de forma preguiçosa, então um log completo com
@@ -588,6 +639,7 @@ outro jogo não faz nada.
 
 ```
 src/lib.rs          implementação (perfis por jogo, varredura dos mods + hooks + proxy dinput8)
+src/hvt.rs          .hvt do Final Exam: parse + encode do mip 0 (BGRA/BGRX/DXT1/DXT5)
 src/texture.rs      containers .dic/.dip: parse, mip 0, PNG/TGA/BMP, LZO1X
 Cargo.toml
 ObscureModLoader.exe  instalador gráfico do Windows (não usa .cmd)
