@@ -158,7 +158,7 @@ if ($gameLabel -eq "Obscure 1") {
     Write-Host "  ~mods\My Mod\_videopc\cin01.bik"
 } elseif ($gameLabel -eq "Final Exam") {
     Write-Host "  ~mods\My Mod\common\fonts\carton_six.ttf"
-    Write-Host "  ~mods\My Mod\common\ui\textures_hd\arrow.hvt"
+    Write-Host "  ~mods\My Mod\common\ui\textures_hd\arrow.png  (overrides arrow.hvt)"
     Write-Host "  ~mods\My Mod\common\videos\dash.ogv"
 } else {
     Write-Host "  ~mods\My Mod\menus\pause_pc.xmc"

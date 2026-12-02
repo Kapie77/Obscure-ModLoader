@@ -159,7 +159,7 @@ if [ "$GAME_LABEL" = "Obscure 1" ]; then
     echo "  ~mods/My Mod/_videopc/cin01.bik"
 elif [ "$GAME_LABEL" = "Final Exam" ]; then
     echo "  ~mods/My Mod/common/fonts/carton_six.ttf"
-    echo "  ~mods/My Mod/common/ui/textures_hd/arrow.hvt"
+    echo "  ~mods/My Mod/common/ui/textures_hd/arrow.png  (overrides arrow.hvt)"
     echo "  ~mods/My Mod/common/videos/dash.ogv"
 else
     echo "  ~mods/My Mod/menus/pause_pc.xmc"
