@@ -1150,13 +1150,20 @@ impl Ctx {
         };
         dst.copy_from_slice(&encoded);
 
-        // Serve the rebuilt texture from `<crc>.hvt`; the engine needs a real
-        // path on disk. `.cache` starts with a dot, so it is never a mod.
-        let cache_dir = self.mods_dir.join(".cache");
-        if std::fs::create_dir_all(&cache_dir).is_err() {
+        // Serve the rebuilt texture from `<crc>/data/<original path>`; the
+        // engine needs a real path on disk **and** derives the resource name
+        // from the path (it expects the `data\common\...` layout a mod uses).
+        // A CRC-only name or a dot-folder makes it fall back to the debug
+        // placeholder texture. `modloader_cache` is skipped by the mod scan.
+        let cache_dir = self.mods_dir.join("modloader_cache");
+        let key_dir = cache_dir.join(format!("{:08x}", crc32(ckey.as_bytes())));
+        let out_path = key_dir.join("data").join(ckey);
+        let Some(parent) = out_path.parent() else {
+            return None;
+        };
+        if std::fs::create_dir_all(parent).is_err() {
             return None;
         }
-        let out_path = cache_dir.join(format!("{:08x}.hvt", crc32(ckey.as_bytes())));
         if std::fs::write(&out_path, &data).is_err() {
             return None;
         }
@@ -1191,7 +1198,7 @@ fn scan_mods(mods_dir: &Path) -> (Vec<ModInfo>, HashMap<String, ModFile>, Vec<St
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
+            if name.starts_with('.') || name == "modloader_cache" {
                 continue;
             }
             dirs.push((name, entry.path()));

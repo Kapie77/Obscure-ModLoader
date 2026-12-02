@@ -171,6 +171,10 @@ structure — exactly the path inside the `.hvp`, **without** the `data\` prefix
 the engine uses internally (Final Exam stores the paths with forward slashes,
 which also work).
 
+Two names are reserved: `modloader_cache` (created automatically for rebuilt
+Final Exam `.hvt` files) and any folder starting with `.` are skipped by the mod
+scan — do not put a mod there.
+
 ### Obscure 2
 
 ```
@@ -419,8 +423,10 @@ Rules:
   **DXT5** (`5TXD`);
 - supported image formats are the same: PNG (8-bit, including palette and
   grayscale), TGA (24/32 bpp, RLE or not) and BMP (24/32 bpp);
-- the rebuilt texture is written to `~mods\.cache\<crc>.hvt`; the `.hvp` is
-  never modified. The log lists every rebuilt texture.
+- the rebuilt texture keeps the original path and name inside
+  `~mods\modloader_cache\<crc>\data\common\...\name.hvt`, because Final Exam
+  identifies the texture by that path; the `.hvp` is never modified. The log
+  lists every rebuilt texture.
 
 If the game is configured to load the non-HD variants, ship images in both
 `textures\` and `textures_hd\` — each one overrides only its own `.hvt`.
@@ -573,8 +579,12 @@ Same idea, one texture per file. Before the normal lookup the loader:
    `data.hvp` (raw or LZO1X);
 3. encodes **mip 0** in the original format (BGRA, BGRX, DXT1 or DXT5),
    resizing the image to the stored dimensions;
-4. writes the rebuilt `.hvt` to `~mods\.cache\<crc>.hvt` and hands that path to
-   the engine.
+4. writes the rebuilt `.hvt` to
+   `~mods\modloader_cache\<crc>\data\<original path>` and hands that path to the
+   engine. The path must keep the original `data\common\...\name.hvt` layout:
+   Final Exam derives the texture identity from it and shows a debug
+   placeholder if only the CRC name is used. `modloader_cache` is skipped by
+   the mod scan.
 
 The `.hvt` is a chunked file: 64-byte header (`"HVI "`, format, dimensions,
 mip count), then one `DATA` chunk per mip (`u32 size`, `"DATA"`, index, zero,
@@ -620,8 +630,9 @@ another game does nothing.
 - **Obscure 2:** only folders ending in `_pc` (or `texpc`) are recognized as
   texture packages. A container with another name must be shipped whole
   (`.dic`). Obscure 1 accepts any container folder.
-- The rebuilt container is written to `~mods\.cache\` the first time the game
-  opens it; if you edit the image, restart the game (the cache is rewritten).
+- The rebuilt `.dic`/`.dip` is written to `~mods\.cache\` and the rebuilt
+  `.hvt` to `~mods\modloader_cache\`, the first time the game opens it; if you
+  edit the image, restart the game (the cache is rewritten).
 - **Final Exam:** each loose image overrides exactly one `.hvt` (same folder
   and name). Only **mip 0** is replaced, with the original dimensions and
   format; `.hvt` formats other than BGRA/BGRX/DXT1/DXT5 are skipped and logged.

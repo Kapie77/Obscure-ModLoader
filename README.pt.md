@@ -169,6 +169,10 @@ arquivos do jogo — exatamente o caminho dentro do `.hvp`, **sem** o prefixo
 `data\` que o motor usa internamente (o Final Exam guarda os caminhos com barra
 normal, que também funcionam).
 
+Dois nomes são reservados: `modloader_cache` (criada automaticamente para os
+`.hvt` reconstruídos do Final Exam) e qualquer pasta começando com `.` são
+ignoradas pela varredura de mods — não coloque um mod ali.
+
 ### Obscure 2
 
 ```
@@ -419,8 +423,10 @@ Regras:
   e **DXT5** (`5TXD`);
 - formatos de imagem são os mesmos: PNG (8 bits, inclusive paleta e cinza), TGA
   (24/32 bpp, com ou sem RLE) e BMP (24/32 bpp sem compressão);
-- a textura reconstruída é gravada em `~mods\.cache\<crc>.hvt`; o `.hvp` nunca
-  é alterado. O log lista cada textura reconstruída.
+- a textura reconstruída mantém o caminho e o nome originais em
+  `~mods\modloader_cache\<crc>\data\common\...\nome.hvt`, porque o Final Exam
+  identifica a textura por esse caminho; o `.hvp` nunca é alterado. O log lista
+  cada textura reconstruída.
 
 Se o jogo estiver configurado para carregar as variantes não-HD, coloque imagens
 nas duas pastas (`textures\` e `textures_hd\`) — cada uma substitui só o seu
@@ -574,8 +580,12 @@ Mesma ideia, uma textura por arquivo. Antes da busca normal, o loader:
    LZO1X);
 3. codifica o **mip 0** no formato original (BGRA, BGRX, DXT1 ou DXT5),
    redimensionando a imagem para as dimensões guardadas;
-4. grava o `.hvt` reconstruído em `~mods\.cache\<crc>.hvt` e entrega esse caminho
-   ao motor.
+4. grava o `.hvt` reconstruído em
+   `~mods\modloader_cache\<crc>\data\<caminho original>` e entrega esse caminho ao
+   motor. O caminho precisa manter o layout original
+   `data\common\...\nome.hvt`: o Final Exam deduz a identidade da textura a
+   partir dele e mostra um placeholder de debug se só o nome do CRC for usado.
+   `modloader_cache` é ignorada pela varredura de mods.
 
 O `.hvt` é um arquivo em blocos: cabeçalho de 64 bytes (`"HVI "`, formato,
 dimensões, contagem de mips), um bloco `DATA` por mip (`u32 tamanho`, `"DATA"`,
@@ -622,8 +632,9 @@ outro jogo não faz nada.
 - **Obscure 2:** só pastas terminadas em `_pc` (ou `texpc`) são reconhecidas como
   pacote de textura. Um container com outro nome precisa ser enviado inteiro
   (`.dic`). O Obscure 1 aceita qualquer pasta de container.
-- O container reconstruído é gravado em `~mods\.cache\` na primeira vez que o
-  jogo o abre; se você editar a imagem, reinicie o jogo (o cache é regravado).
+- O container reconstruído (`.dic`/`.dip`) é gravado em `~mods\.cache\` e o
+  `.hvt` em `~mods\modloader_cache\`, na primeira vez que o jogo o abre; se você
+  editar a imagem, reinicie o jogo (o cache é regravado).
 - **Final Exam:** cada imagem solta substitui exatamente um `.hvt` (mesma pasta
   e nome). Só o **mip 0** é trocado, com as dimensões e o formato originais;
   formatos de `.hvt` diferentes de BGRA/BGRX/DXT1/DXT5 são ignorados e
