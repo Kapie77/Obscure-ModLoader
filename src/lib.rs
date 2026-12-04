@@ -142,36 +142,25 @@ impl Game {
         }
     }
 
-    /// Masked byte pattern of the hook target, used when the hard-coded
-    /// address does not match (another build of the same game).
-    fn signature(self) -> &'static str {
+    /// Masked byte patterns of the hook target, used when the hard-coded
+    /// address does not match (another build of the same game). The first
+    /// pattern is the Steam build; Obscure 1 also has a retail/GOG build
+    /// compiled without a frame pointer.
+    fn signatures(self) -> &'static [&'static str] {
         match self {
-            Game::Obscure1 => concat!(
-                "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC ?? ",
-                "53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 ",
-                "8B F1 A1 ?? ?? ?? ?? 33 DB 3B C3 74 06 53 FF D0 83 C4 04 ",
-                "8B CE E8 ?? ?? ?? ?? 8B 45 08 3B C3 75 1D C7 46 08 D1 07 00 00"
-            ),
-            Game::Obscure2 => concat!(
-                "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC ?? ",
-                "53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 ",
-                "8B F1 A1 ?? ?? ?? ?? 33 DB 3B C3 74 06 53 FF D0 83 C4 04 ",
-                "8B CE E8 ?? ?? ?? ?? 8B 7D 08 3B FB 75 22 39 5D 28 75 52 ",
-                "C7 46 08 D1 07 00 00"
-            ),
-            Game::FinalExam => concat!(
-                "55 8B EC 81 EC 08 01 00 00 F7 45 0C 40 00 00 00 53 8B 5D 18 ",
-                "56 57 75 1A 68 04 01 00 00 8D 8D F8 FE FF FF 51 68 90 3F 36 01"
-            ),
+            Game::Obscure1 => &[SIG_OBSCURE1, SIG_OBSCURE1_NOFP],
+            Game::Obscure2 => &[SIG_OBSCURE2],
+            Game::FinalExam => &[SIG_FINAL_EXAM],
         }
     }
 
     /// Bytes replaced by the detour (whole instructions, so the trampoline can
-    /// copy them verbatim).
-    fn prologue(self) -> &'static [u8] {
+    /// copy them verbatim). A build may start with either prologue.
+    fn prologues(self) -> &'static [&'static [u8]] {
         match self {
-            Game::Obscure1 | Game::Obscure2 => &PROLOGUE[..],
-            Game::FinalExam => &PROLOGUE_FINAL_EXAM[..],
+            Game::Obscure1 => PROLOGUES_O1,
+            Game::Obscure2 => PROLOGUES_STD,
+            Game::FinalExam => PROLOGUES_FE,
         }
     }
 
@@ -197,8 +186,49 @@ impl Game {
 
 /// Bytes replaced by the detour: `push ebp; mov ebp, esp; push -1`.
 const PROLOGUE: [u8; 5] = [0x55, 0x8B, 0xEC, 0x6A, 0xFF];
+/// Retail/GOG/Russian Obscure 1 prologue (compiled without a frame pointer):
+/// `mov eax, fs:[0]; push -1`. Two whole instructions, so the trampoline can
+/// copy them and resume at the `push handler` that follows. The SEH chain is
+/// live in `eax`, so the detour saves and restores it.
+const PROLOGUE_NOFP: [u8; 8] = [0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x6A, 0xFF];
 /// `push ebp; mov ebp, esp; sub esp, 0x108` (Final Exam file factory).
 const PROLOGUE_FINAL_EXAM: [u8; 9] = [0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00];
+
+/// Prologue sets used by `Game::prologues` (const so the returned slices are
+/// `'static`).
+const PROLOGUES_O1: &[&[u8]] = &[&PROLOGUE, &PROLOGUE_NOFP];
+const PROLOGUES_STD: &[&[u8]] = &[&PROLOGUE];
+const PROLOGUES_FE: &[&[u8]] = &[&PROLOGUE_FINAL_EXAM];
+
+/// `CZFile::Open` in the Steam build of Obscure 1.
+const SIG_OBSCURE1: &str = concat!(
+    "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC ?? ",
+    "53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 ",
+    "8B F1 A1 ?? ?? ?? ?? 33 DB 3B C3 74 06 53 FF D0 83 C4 04 ",
+    "8B CE E8 ?? ?? ?? ?? 8B 45 08 3B C3 75 1D C7 46 08 D1 07 00 00"
+);
+/// `CZFile::Open` in the retail/GOG build of Obscure 1 (no frame pointer,
+/// `.sforce`/`.sforce3` section instead of `.text`).
+const SIG_OBSCURE1_NOFP: &str = concat!(
+    "64 A1 00 00 00 00 6A FF 68 ?? ?? ?? ?? 50 A1 ?? ?? ?? ?? ",
+    "64 89 25 00 00 00 00 83 EC ?? 53 55 33 DB 3B C3 57 8B E9 ",
+    "74 06 53 FF D0 83 C4 04 8B CD E8 ?? ?? ?? ?? ",
+    "8B BC 24 ?? ?? ?? ?? 3B FB 89 5D 08 89 5D 10 89 5D 14 ",
+    "89 5D 28 89 5D 30 89 5D 34 89 5D 38 74 19"
+);
+/// `CZFile::Open` in the Steam build of Obscure 2.
+const SIG_OBSCURE2: &str = concat!(
+    "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC ?? ",
+    "53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 ",
+    "8B F1 A1 ?? ?? ?? ?? 33 DB 3B C3 74 06 53 FF D0 83 C4 04 ",
+    "8B CE E8 ?? ?? ?? ?? 8B 7D 08 3B FB 75 22 39 5D 28 75 52 ",
+    "C7 46 08 D1 07 00 00"
+);
+/// File factory in Final Exam.
+const SIG_FINAL_EXAM: &str = concat!(
+    "55 8B EC 81 EC 08 01 00 00 F7 45 0C 40 00 00 00 53 8B 5D 18 ",
+    "56 57 75 1A 68 04 01 00 00 8D 8D F8 FE FF FF 51 68 90 3F 36 01"
+);
 
 /// Archive names that may show up as an extra folder inside a mod. They are
 /// cosmetic: `~mods\MyMod\datapack\menus\x.xmc` == `~mods\MyMod\menus\x.xmc`.
@@ -1587,25 +1617,30 @@ unsafe fn preferred_image_base(base: usize) -> Option<usize> {
     }
 }
 
-/// Address and size of the `.text` section in the loaded module.
-unsafe fn text_section(base: usize) -> Option<(usize, usize)> {
-    let (opt, sections, opt_size) = pe_layout(base)?;
+/// Address and size of every executable section in the loaded module. The
+/// game code is not always in `.text`: the retail/GOG Obscure 1 builds name
+/// their code section `.sforce` / `.sforce3` (StarForce wrapper).
+unsafe fn executable_sections(base: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let Some((opt, sections, opt_size)) = pe_layout(base) else {
+        return out;
+    };
     let sec = opt + opt_size;
     for i in 0..sections {
         let h = sec + i * 40;
-        let name = std::slice::from_raw_parts(h as *const u8, 8);
-        if &name[..5] == b".text" {
-            let vsize = *((h + 8) as *const u32) as usize;
-            let va = *((h + 12) as *const u32) as usize;
-            return Some((base + va, vsize));
+        let vsize = *((h + 8) as *const u32) as usize;
+        let va = *((h + 12) as *const u32) as usize;
+        let chars = *((h + 36) as *const u32) as u32;
+        if vsize != 0 && chars & 0x2000_0000 != 0 {
+            // IMAGE_SCN_MEM_EXECUTE
+            out.push((base + va, vsize));
         }
     }
-    None
+    out
 }
 
-/// Find a masked byte pattern (`??` = wildcard) inside `.text`.
+/// Find a masked byte pattern (`??` = wildcard) in the executable sections.
 unsafe fn scan_signature(base: usize, pattern: &str) -> Option<usize> {
-    let (start, len) = text_section(base)?;
     let mut bytes = Vec::new();
     let mut mask = Vec::new();
     for tok in pattern.split_whitespace() {
@@ -1617,38 +1652,47 @@ unsafe fn scan_signature(base: usize, pattern: &str) -> Option<usize> {
             mask.push(true);
         }
     }
-    if bytes.is_empty() || bytes.len() > len {
+    if bytes.is_empty() {
         return None;
     }
-    let data = std::slice::from_raw_parts(start as *const u8, len);
-    (0..=len - bytes.len())
-        .find(|&i| {
+    for (start, len) in executable_sections(base) {
+        if bytes.len() > len {
+            continue;
+        }
+        let data = std::slice::from_raw_parts(start as *const u8, len);
+        if let Some(i) = (0..=len - bytes.len()).find(|&i| {
             mask.iter()
                 .enumerate()
                 .all(|(j, &m)| !m || data[i + j] == bytes[j])
-        })
-        .map(|i| start + i)
+        }) {
+            return Some(start + i);
+        }
+    }
+    None
 }
 
 /// Detour thunk for Obscure 1 / 2. Entered with `[esp]=ret, [esp+4]=path,
 /// [esp+8]=mode`, `ecx=this`:
 ///
 /// ```text
-/// pushfd / push ecx / push edx
-/// mov eax,[esp+0x10]   ; path
-/// mov ecx,[esp+0x14]   ; mode
+/// pushfd / push eax / push ecx / push edx
+/// mov eax,[esp+0x14]   ; path
+/// mov ecx,[esp+0x18]   ; mode
 /// push ecx / push eax
 /// call redirect
 /// add esp,8
-/// mov [esp+0x10],eax   ; replace the path argument
-/// pop edx / pop ecx / popfd
+/// mov [esp+0x14],eax   ; replace the path argument
+/// pop edx / pop ecx / pop eax / popfd
 /// jmp trampoline
 /// ```
+///
+/// `eax` is preserved because the retail/GOG build starts by loading the SEH
+/// chain into it (`mov eax, fs:[0]`), which must reach the trampoline intact.
 fn obscure_thunk(redirect: unsafe extern "C" fn(*const u8, i32) -> *const u8) -> Vec<u8> {
     let mut code: Vec<u8> = vec![
-        0x9C, 0x51, 0x52, // pushfd, push ecx, push edx
-        0x8B, 0x44, 0x24, 0x10, // mov eax,[esp+0x10]
-        0x8B, 0x4C, 0x24, 0x14, // mov ecx,[esp+0x14]
+        0x9C, 0x50, 0x51, 0x52, // pushfd, push eax, push ecx, push edx
+        0x8B, 0x44, 0x24, 0x14, // mov eax,[esp+0x14]
+        0x8B, 0x4C, 0x24, 0x18, // mov ecx,[esp+0x18]
         0x51, 0x50, // push ecx, push eax
         0xB8, // mov eax, imm32
     ];
@@ -1656,8 +1700,8 @@ fn obscure_thunk(redirect: unsafe extern "C" fn(*const u8, i32) -> *const u8) ->
     code.extend_from_slice(&[
         0xFF, 0xD0, // call eax
         0x83, 0xC4, 0x08, // add esp,8
-        0x89, 0x44, 0x24, 0x10, // mov [esp+0x10],eax
-        0x5A, 0x59, 0x9D, // pop edx, pop ecx, popfd
+        0x89, 0x44, 0x24, 0x14, // mov [esp+0x14],eax
+        0x5A, 0x59, 0x58, 0x9D, // pop edx, pop ecx, pop eax, popfd
     ]);
     code
 }
@@ -1702,23 +1746,38 @@ unsafe fn install_hook(game: Game) -> bool {
         return false;
     }
     let pref = preferred_image_base(base).unwrap_or(0x0040_0000);
-    let Some(rva) = game.hook_va().checked_sub(pref) else {
-        return false;
-    };
-    let prologue = game.prologue();
-    let stolen_len = prologue.len();
-    let mut target = base + rva;
-    if std::slice::from_raw_parts(target as *const u8, stolen_len) != prologue {
-        // Different build? The per-game signature is unique and still starts
-        // with the same prologue.
-        match scan_signature(base, game.signature()) {
-            Some(addr) => target = addr,
-            None => return false,
+    let prologues = game.prologues();
+
+    // Prefer the hard-coded address (Steam builds). On another build, fall back
+    // to the per-game signature and accept the prologue found there.
+    let mut found: Option<(usize, &'static [u8])> = None;
+    if let Some(rva) = game.hook_va().checked_sub(pref) {
+        let addr = base + rva;
+        for &prologue in prologues {
+            if std::slice::from_raw_parts(addr as *const u8, prologue.len()) == prologue {
+                found = Some((addr, prologue));
+                break;
+            }
         }
     }
+    if found.is_none() {
+        'outer: for pattern in game.signatures() {
+            let Some(addr) = scan_signature(base, pattern) else {
+                continue;
+            };
+            for &prologue in prologues {
+                if std::slice::from_raw_parts(addr as *const u8, prologue.len()) == prologue {
+                    found = Some((addr, prologue));
+                    break 'outer;
+                }
+            }
+        }
+    }
+    let Some((target, prologue)) = found else {
+        return false;
+    };
+    let stolen_len = prologue.len();
     let src = target as *const u8;
-
-    // Refuse to patch anything that is not the expected function.
     if std::slice::from_raw_parts(src, stolen_len) != prologue {
         return false;
     }

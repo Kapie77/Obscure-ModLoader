@@ -3,8 +3,9 @@
     Installs the Obscure 1 / Obscure 2 / Final Exam Mod Loader.
 
 .DESCRIPTION
-    The game folder is detected automatically in the Steam libraries when
-    -GamePath is not given (Obscure 2 first, then Obscure 1, then Final Exam).
+    The game folder is detected automatically (Steam libraries, GOG Galaxy,
+    "App Paths", uninstall records and common folders) when -GamePath is not
+    given (Obscure 2 first, then Obscure 1, then Final Exam).
     If the source code is present (Cargo.toml) and cargo is installed, it builds
     and installs the fresh DLL. Otherwise it uses the prebuilt dist\dinput8.dll
     (the release ZIP case, no Rust needed).

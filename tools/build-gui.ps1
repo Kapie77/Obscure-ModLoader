@@ -30,8 +30,11 @@ $source = Join-Path $root "gui\Installer.cs"
 $manifest = Join-Path $root "gui\app.manifest"
 $icon = Join-Path $root "gui\app.ico"
 $background = Join-Path $root "gui\background.jpg"
+$default = Join-Path $root "gui\default.png"
+$obscure1 = Join-Path $root "gui\obscure.png"
+$finalexam = Join-Path $root "gui\finalexam.png"
 
-foreach ($f in @($source, $manifest, $icon, $background)) {
+foreach ($f in @($source, $manifest, $icon, $background, $default, $obscure1, $finalexam)) {
     if (-not (Test-Path $f)) { throw "missing file: $f" }
 }
 
@@ -47,6 +50,9 @@ $cscArgs = @(
     "/win32icon:$icon",
     "/win32manifest:$manifest",
     "/resource:$background,Background.jpg",
+    "/resource:$default,Default.png",
+    "/resource:$obscure1,Obscure1.png",
+    "/resource:$finalexam,FinalExam.png",
     "/out:$exe",
     $source
 )

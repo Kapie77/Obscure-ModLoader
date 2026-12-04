@@ -34,9 +34,11 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
 
 ![Installer](docs/gui.png)
 
-- the game folder is found automatically in every Steam library (Obscure 2
-  first, then Obscure 1, then Final Exam); use **Browse...** or drag the folder
-  onto the window to install into another game;
+- the game folder is found automatically (Steam libraries, GOG Galaxy, "App
+  Paths", uninstall records and common folders; Obscure 2 first, then Obscure 1,
+  then Final Exam); use **Browse...** or drag the folder onto the window to
+  install into another game. When nothing is found the field stays empty with a
+  hint, so just point it at the folder;
 - **INSTALL** copies `dinput8.dll` and creates `~mods`;
 - **Uninstall** removes the DLL and keeps `~mods` (tick the checkbox to delete
   the mods too);
@@ -62,8 +64,9 @@ From the release ZIP (no Rust needed):
 ```
 
 It copies the ready-made `dist\dinput8.dll` into the game folder and creates
-the `~mods` folder. The game is detected automatically (Obscure 2 first, then
-Obscure 1, then Final Exam); to point somewhere else:
+the `~mods` folder. The game is detected automatically (Steam libraries, GOG
+Galaxy and common folders; Obscure 2 first, then Obscure 1, then Final Exam); to
+point somewhere else:
 
 ```powershell
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
@@ -488,9 +491,13 @@ Then it:
 
    | Game       | Executable      | Hook target   | Stolen prologue               |
    |------------|-----------------|:-------------:|-------------------------------|
-   | Obscure 1  | `Obscure.exe`   | `0x00570410`  | `55 8B EC 6A FF` (5 bytes)    |
+   | Obscure 1  | `Obscure.exe`   | `0x00570410`  | `55 8B EC 6A FF` (5 bytes, Steam) or `64 A1 00 00 00 00 6A FF` (8 bytes, retail/GOG) |
    | Obscure 2  | `Obscure2.exe`  | `0x005935E0`  | `55 8B EC 6A FF` (5 bytes)    |
    | Final Exam | `final_exam.exe`| `0x00C505F0`  | `55 8B EC 81 EC 08 01 00 00` (9 bytes) |
+
+   The retail/GOG/Russian build of Obscure 1 was compiled without a frame
+   pointer and puts the code in a `.sforce`/`.sforce3` section; the loader
+   validates both prologues and scans the section for its own signature.
 
 For every **read** open:
 
@@ -594,10 +601,11 @@ implements both the parser and the DXT1/DXT5 encoder.
 
 ### Compatibility
 
-The hook validates the game's prologue (`55 8B EC 6A FF` for Obscure 1/2,
+The hook validates the game's prologue (`55 8B EC 6A FF` for the Steam builds,
+`64 A1 00 00 00 00 6A FF` for the retail/GOG Obscure 1, and
 `55 8B EC 81 EC 08 01 00 00` for Final Exam) before patching. If Steam updates
 an executable and the address changes, the loader tries the per-game signature
-first. If neither works, the log shows:
+first (Obscure 1 has one for the Steam build and one for the retail/GOG build). If neither works, the log shows:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
@@ -654,7 +662,10 @@ ObscureModLoader.exe  Windows GUI installer (self-contained, no .cmd)
 gui/Installer.cs      GUI source (C# WinForms)
 gui/app.manifest      Windows manifest (DPI, no forced UAC)
 gui/app.ico           EXE icon
-gui/background.jpg    installer background artwork
+gui/default.png       installer background when no game is selected
+gui/obscure.png       installer background for Obscure 1
+gui/background.jpg    installer background for Obscure 2
+gui/finalexam.png     installer background for Final Exam
 gui/icon.png          icon used by the Linux dialogs
 docs/gui.png          GUI screenshot used in this README
 install.ps1         Windows command line installer
@@ -676,8 +687,9 @@ tools/make_release.ps1    builds the release ZIP (Windows + Linux)
 ```
 
 The loader is one DLL with three game profiles; the GUI installer detects all
-three. The installer background is an Obscure 2 artwork; all game assets remain
-the property of their respective owners.
+three and swaps the wallpaper to match: `default.png` when no game is selected,
+`obscure.png` for Obscure 1, `background.jpg` for Obscure 2 and `finalexam.png`
+for Final Exam. All game assets remain the property of their respective owners.
 
 Manual build (Windows):
 

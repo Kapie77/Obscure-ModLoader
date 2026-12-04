@@ -18,7 +18,7 @@ namespace ObscureModLoader
 {
     internal static class Program
     {
-        public const string Version = "v1.3.0";
+        public const string Version = "v1.4.0";
 
         [STAThread]
         private static int Main(string[] args)
@@ -91,6 +91,9 @@ namespace ObscureModLoader
 
         [DllImport("user32.dll")]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
     }
 
     // -----------------------------------------------------------------------
@@ -133,8 +136,11 @@ namespace ObscureModLoader
                 catch { }
             }
 
-            // Obscure 2 first (the historical default), then Obscure 1 and
-            // Final Exam.
+            // Collect every install found anywhere (Steam, GOG, App Paths,
+            // uninstall entries and the usual folders) and then pick one.
+            // Priority: Obscure 2, Obscure 1, Final Exam.
+            List<string> candidates = new List<string>();
+
             string[] folders = new string[] { "Obscure2", "Obscure", "Final Exam" };
             List<string> commons = new List<string>();
             foreach (string lib in libraries) commons.Add(Path.Combine(lib, "steamapps", "common"));
@@ -145,10 +151,172 @@ namespace ObscureModLoader
                 foreach (string common in commons)
                 {
                     string found = SearchCommon(common, folder);
-                    if (found != null) return found;
+                    if (found != null) AddGameDir(candidates, found);
+                }
+            }
+
+            AddGogGames(candidates);
+            AddAppPaths(candidates);
+            AddUninstallLocations(candidates);
+            AddCommonPaths(candidates);
+
+            return PickByPriority(candidates);
+        }
+
+        /// <summary>Picks a candidate using Obscure 2 > Obscure 1 > Final Exam.</summary>
+        private static string PickByPriority(List<string> dirs)
+        {
+            foreach (string exe in new string[] { "Obscure2.exe", "Obscure.exe", "final_exam.exe" })
+            {
+                foreach (string dir in dirs)
+                {
+                    if (Installer.FindFile(dir, exe) != null)
+                        return ResolvePathCase(dir);
                 }
             }
             return null;
+        }
+
+        private static void AddGameDir(List<string> dirs, string path)
+        {
+            string dir = NormalizeDir(path);
+            if (dir == null || !Installer.IsGameDir(dir)) return;
+            foreach (string existing in dirs)
+                if (string.Equals(existing, dir, StringComparison.OrdinalIgnoreCase)) return;
+            dirs.Add(dir);
+        }
+
+        // GOG Galaxy keeps the install folder in HKLM/HKCU
+        // \Software\GOG.com\Games\<id>\path (32-bit view on 64-bit Windows).
+        private static void AddGogGames(List<string> dirs)
+        {
+            RegistryKey[] roots = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
+            string[] subs = new string[]
+            {
+                @"SOFTWARE\WOW6432Node\GOG.com\Games",
+                @"SOFTWARE\GOG.com\Games"
+            };
+            foreach (RegistryKey root in roots)
+            {
+                foreach (string sub in subs)
+                {
+                    try
+                    {
+                        using (RegistryKey games = root.OpenSubKey(sub))
+                        {
+                            if (games == null) continue;
+                            foreach (string id in games.GetSubKeyNames())
+                            {
+                                using (RegistryKey game = games.OpenSubKey(id))
+                                {
+                                    if (game == null) continue;
+                                    object path = game.GetValue("path");
+                                    if (path != null) AddGameDir(dirs, path.ToString());
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        // "App Paths" is filled by the GOG/retail installers with the full EXE
+        // path, so the folder is the parent directory.
+        private static void AddAppPaths(List<string> dirs)
+        {
+            RegistryKey[] roots = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
+            string[] prefixes = new string[]
+            {
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\",
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\"
+            };
+            foreach (string exe in new string[] { "Obscure2.exe", "Obscure.exe", "final_exam.exe" })
+            {
+                foreach (RegistryKey root in roots)
+                {
+                    foreach (string prefix in prefixes)
+                    {
+                        try
+                        {
+                            using (RegistryKey key = root.OpenSubKey(prefix + exe))
+                            {
+                                if (key == null) continue;
+                                object value = key.GetValue(null);
+                                if (value == null) continue;
+                                string dir = Path.GetDirectoryName(value.ToString().Trim('"'));
+                                if (!string.IsNullOrEmpty(dir)) AddGameDir(dirs, dir);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+        }
+
+        // Retail/GOG uninstall entries carry InstallLocation even when the
+        // game is not registered anywhere else.
+        private static void AddUninstallLocations(List<string> dirs)
+        {
+            RegistryKey[] roots = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
+            string[] subs = new string[]
+            {
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+            };
+            foreach (RegistryKey root in roots)
+            {
+                foreach (string sub in subs)
+                {
+                    try
+                    {
+                        using (RegistryKey uninstall = root.OpenSubKey(sub))
+                        {
+                            if (uninstall == null) continue;
+                            foreach (string name in uninstall.GetSubKeyNames())
+                            {
+                                using (RegistryKey app = uninstall.OpenSubKey(name))
+                                {
+                                    if (app == null) continue;
+                                    object display = app.GetValue("DisplayName");
+                                    string text = display == null ? "" : display.ToString();
+                                    if (text.IndexOf("Obscure", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                        text.IndexOf("Final Exam", StringComparison.OrdinalIgnoreCase) < 0)
+                                        continue;
+                                    object loc = app.GetValue("InstallLocation");
+                                    if (loc != null) AddGameDir(dirs, loc.ToString().Trim('"'));
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private static void AddCommonPaths(List<string> dirs)
+        {
+            List<string> bases = new List<string>();
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(pf86))
+            {
+                bases.Add(pf86);
+                bases.Add(Path.Combine(pf86, "Steam", "steamapps", "common"));
+            }
+            if (!string.IsNullOrEmpty(pf)) bases.Add(pf);
+            bases.Add(@"C:\GOG Games");
+            bases.Add(@"C:\Games");
+            bases.Add(@"C:\Program Files\GOG Games");
+
+            string[] names = new string[]
+            {
+                "Obscure2", "Obscure 2", "Obscure", "Obscure 1", "Obscure1",
+                "Final Exam", "FinalExam"
+            };
+            foreach (string baseDir in bases)
+                foreach (string name in names)
+                    AddGameDir(dirs, Path.Combine(baseDir, name));
         }
 
         private static void AddLibrary(List<string> libraries, HashSet<string> seen, string path)
@@ -492,6 +660,7 @@ namespace ObscureModLoader
         private readonly Font fontVersion;
 
         private Bitmap background;
+        private string backgroundKind;
 
         private readonly TextBox txtPath;
         private readonly TextBox txtLog;
@@ -558,7 +727,8 @@ namespace ObscureModLoader
             pathPanelRect = new Rectangle(S(58), S(238), S(620), S(40));
             logPanelRect = new Rectangle(S(58), S(414), S(784), S(100));
 
-            background = LoadBackground();
+            background = LoadBackground(null);
+            backgroundKind = null;
 
             Panel pathPanel = new Panel();
             pathPanel.SetBounds(pathPanelRect.X, pathPanelRect.Y, pathPanelRect.Width, pathPanelRect.Height);
@@ -616,6 +786,10 @@ namespace ObscureModLoader
             logPanel.Controls.Add(txtLog);
 
             Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, logPanel });
+
+            // Vista+ hint shown inside the empty path field (ignored on XP).
+            Program.SendMessage(txtPath.Handle, 0x1501, (IntPtr)1,
+                "Paste the game folder or click Browse...");
 
             Paint += FormPaint;
             MouseMove += FormMouseMove;
@@ -698,10 +872,8 @@ namespace ObscureModLoader
                 game = GameLocator.Find();
                 detected = !string.IsNullOrEmpty(game);
             }
-            if (string.IsNullOrEmpty(game))
-                game = @"C:\Program Files (x86)\Steam\steamapps\common\Obscure2";
 
-            txtPath.Text = game;
+            txtPath.Text = game ?? "";
             txtPath.SelectionStart = txtPath.Text.Length;
             txtPath.SelectionLength = 0;
             UpdateState();
@@ -736,11 +908,16 @@ namespace ObscureModLoader
             return FontFamily.GenericSerif;
         }
 
-        private Bitmap LoadBackground()
+        private Bitmap LoadBackground(string kind)
         {
+            string resource = "Default.png";
+            if (kind == "obscure1") resource = "Obscure1.png";
+            else if (kind == "obscure2") resource = "Background.jpg";
+            else if (kind == "finalexam") resource = "FinalExam.png";
+
             try
             {
-                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Background.jpg"))
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
                 {
                     if (stream == null) return null;
                     using (Image raw = Image.FromStream(stream))
@@ -748,6 +925,26 @@ namespace ObscureModLoader
                 }
             }
             catch { return null; }
+        }
+
+        /// <summary>Game profile of a folder, or null when it is not a game.</summary>
+        private static string GameKindOf(string path)
+        {
+            if (Installer.FindFile(path, "Obscure2.exe") != null) return "obscure2";
+            if (Installer.FindFile(path, "Obscure.exe") != null) return "obscure1";
+            if (Installer.FindFile(path, "final_exam.exe") != null) return "finalexam";
+            return null;
+        }
+
+        private void UpdateBackground(string kind)
+        {
+            if (kind == backgroundKind) return;
+            Bitmap next = LoadBackground(kind);
+            if (next == null && kind != null) next = LoadBackground(null);
+            Bitmap old = background;
+            background = next;
+            backgroundKind = kind;
+            if (old != null) old.Dispose();
         }
 
         private void FormPaint(object sender, PaintEventArgs e)
@@ -919,6 +1116,8 @@ namespace ObscureModLoader
             btnUninstall.Enabled = hasExe && installed;
             btnMods.Enabled = hasExe;
             chkRemove.Enabled = hasExe;
+
+            UpdateBackground(GameKindOf(path));
             Invalidate();
         }
 

@@ -33,9 +33,11 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
 
 ![Instalador](docs/gui.png)
 
-- a pasta do jogo é encontrada sozinha em qualquer Steam Library (Obscure 2
-  primeiro, depois Obscure 1 e Final Exam); use **Browse...** ou arraste a pasta
-  para a janela para instalar em outro jogo;
+- a pasta do jogo é encontrada sozinha (Steam Libraries, GOG Galaxy, "App
+  Paths", registros de desinstalação e pastas comuns; Obscure 2 primeiro, depois
+  Obscure 1 e Final Exam); use **Browse...** ou arraste a pasta para a janela
+  para instalar em outro jogo. Quando nada é encontrado, o campo fica vazio com
+  uma dica, então é só apontar a pasta;
 - **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
@@ -61,8 +63,9 @@ Pelo ZIP do release (não precisa de Rust):
 ```
 
 Ele copia a DLL pronta `dist\dinput8.dll` para a pasta do jogo e cria a pasta
-`~mods`. O jogo é detectado sozinho (Obscure 2 primeiro, depois Obscure 1 e
-Final Exam); para apontar outro caminho:
+`~mods`. O jogo é detectado sozinho (Steam Libraries, GOG Galaxy e pastas
+comuns; Obscure 2 primeiro, depois Obscure 1 e Final Exam); para apontar outro
+caminho:
 
 ```powershell
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
@@ -489,9 +492,13 @@ Depois ele:
 
    | Jogo       | Executável       | Endereço do hook | Prólogo copiado                        |
    |------------|------------------|:----------------:|----------------------------------------|
-   | Obscure 1  | `Obscure.exe`    | `0x00570410`     | `55 8B EC 6A FF` (5 bytes)             |
+   | Obscure 1  | `Obscure.exe`    | `0x00570410`     | `55 8B EC 6A FF` (5 bytes, Steam) ou `64 A1 00 00 00 00 6A FF` (8 bytes, retail/GOG) |
    | Obscure 2  | `Obscure2.exe`   | `0x005935E0`     | `55 8B EC 6A FF` (5 bytes)             |
    | Final Exam | `final_exam.exe` | `0x00C505F0`     | `55 8B EC 81 EC 08 01 00 00` (9 bytes) |
+
+   A versão retail/GOG/russa do Obscure 1 foi compilada sem frame pointer e
+   coloca o código na seção `.sforce`/`.sforce3`; o loader valida os dois
+   prólogos e procura a própria assinatura nessa seção.
 
 Para cada abertura de **leitura**:
 
@@ -595,10 +602,11 @@ continuam iguais. O `src/hvt.rs` implementa o parser e o encoder DXT1/DXT5.
 
 ### Compatibilidade
 
-O hook valida o prólogo do jogo (`55 8B EC 6A FF` no Obscure 1/2,
+O hook valida o prólogo do jogo (`55 8B EC 6A FF` nas versões Steam,
+`64 A1 00 00 00 00 6A FF` no Obscure 1 retail/GOG e
 `55 8B EC 81 EC 08 01 00 00` no Final Exam) antes de patch. Se o Steam atualizar
 um executável e o endereço mudar, o loader tenta primeiro a assinatura daquele
-jogo. Se nenhuma funcionar, o log mostra:
+jogo (o Obscure 1 tem uma para a versão Steam e outra para a retail/GOG). Se nenhuma funcionar, o log mostra:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
@@ -657,7 +665,10 @@ ObscureModLoader.exe  instalador gráfico do Windows (não usa .cmd)
 gui/Installer.cs      código da interface (C# WinForms)
 gui/app.manifest      manifesto do Windows (DPI, sem forçar UAC)
 gui/app.ico           ícone do EXE
-gui/background.jpg    arte de fundo do instalador
+gui/default.png       fundo do instalador quando nenhum jogo foi escolhido
+gui/obscure.png       fundo do instalador para o Obscure 1
+gui/background.jpg    fundo do instalador para o Obscure 2
+gui/finalexam.png     fundo do instalador para o Final Exam
 gui/icon.png          ícone usado nos diálogos do Linux
 docs/gui.png          print do instalador usado neste README
 install.ps1         instalador por linha de comando (Windows)
@@ -674,13 +685,15 @@ tools/parse_hvp.py  inspeção crua do cabeçalho de um .hvp
 tools/imports.py    dump da tabela de imports de um PE
 tools/exports.py    dump da tabela de exports de um PE
 tools/build-gui.ps1 gera o ObscureModLoader.exe (usa o csc do .NET Framework)
-tools/detect-game.ps1 / detect-game.sh  acham Obscure 1 / Obscure 2 / Final Exam nas Steam Libraries
+tools/detect-game.ps1 / detect-game.sh  acham Obscure 1 / Obscure 2 / Final Exam (Steam, GOG etc.)
 tools/make_release.ps1     gera o ZIP de release (Windows + Linux)
 ```
 
 O loader é uma DLL com três perfis de jogo; o instalador gráfico detecta os
-três. O fundo do instalador é uma arte do Obscure 2; todos os assets do jogo
-continuam propriedade dos seus donos.
+três e troca o papel de parede de acordo: `default.png` quando nenhum jogo foi
+escolhido, `obscure.png` para o Obscure 1, `background.jpg` para o Obscure 2 e
+`finalexam.png` para o Final Exam. Todos os assets do jogo continuam propriedade
+dos seus donos.
 
 Build manual (Windows):
 

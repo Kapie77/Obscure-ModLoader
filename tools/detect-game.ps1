@@ -1,4 +1,5 @@
-# Finds an Obscure game folder in the Steam libraries (Windows).
+# Finds an Obscure game folder (Windows): Steam libraries, GOG Galaxy,
+# "App Paths", uninstall records and the usual install folders.
 #
 # Usage:
 #   . "$PSScriptRoot\detect-game.ps1"
@@ -87,6 +88,62 @@ function Find-ObscureDir {
         if (-not $dir) { continue }
         foreach ($name in @($Exe, $Exe.ToLower())) {
             if (Test-Path (Join-Path $dir.FullName $name)) { return $dir.FullName }
+        }
+    }
+
+    # GOG Galaxy, "App Paths", uninstall records and the usual folders. These
+    # cover the retail/GOG builds that are not in a Steam library.
+    $candidates = New-Object System.Collections.Generic.List[string]
+
+    foreach ($base in @(
+            'HKLM:\SOFTWARE\WOW6432Node\GOG.com\Games',
+            'HKLM:\SOFTWARE\GOG.com\Games',
+            'HKCU:\Software\GOG.com\Games')) {
+        try {
+            Get-ChildItem -Path $base -ErrorAction Stop | ForEach-Object {
+                $p = (Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).path
+                if ($p) { $candidates.Add($p) }
+            }
+        } catch { }
+    }
+
+    foreach ($key in @(
+            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$Exe",
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\$Exe",
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\$Exe")) {
+        try {
+            $value = (Get-Item -Path $key -ErrorAction Stop).GetValue('')
+            if ($value) { $candidates.Add((Split-Path -Parent ($value.Trim('"')))) }
+        } catch { }
+    }
+
+    foreach ($base in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall')) {
+        try {
+            Get-ChildItem -Path $base -ErrorAction Stop | ForEach-Object {
+                $props = Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue
+                $display = "$($props.DisplayName)"
+                if ($display -and $display -match 'Obscure|Final Exam') {
+                    if ($props.InstallLocation) { $candidates.Add($props.InstallLocation.Trim('"')) }
+                }
+            }
+        } catch { }
+    }
+
+    foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles,
+            'C:\GOG Games', 'C:\Games', 'C:\Program Files\GOG Games')) {
+        if (-not $base) { continue }
+        foreach ($name in @($Folder, 'Obscure', 'Obscure2', 'Final Exam')) {
+            $candidates.Add((Join-Path $base $name))
+        }
+    }
+
+    foreach ($dir in $candidates) {
+        if (-not $dir -or -not (Test-Path $dir)) { continue }
+        foreach ($name in @($Exe, $Exe.ToLower())) {
+            if (Test-Path (Join-Path $dir $name)) { return Resolve-PathCase $dir }
         }
     }
 
