@@ -26,6 +26,11 @@ works for all three games and picks the right profile from the executable name.
 | Obscure 2                |   ✅   |
 | Final Exam               |   ✅   |
 
+The **US demo of Obscure 1** (installed by the Dreamcatcher demo) is also
+supported. It uses the same `Obscure.exe` profile and `HV PackFile` archives;
+StarForce only delays the hook until the executable is unpacked (see
+[Compatibility](#compatibility)).
+
 ## Installation
 
 ### Windows - graphical installer (easiest)
@@ -213,6 +218,10 @@ Obscure\
     └─ Another Mod\
         └─ _texts\en.lng
 ```
+
+The US demo (`Dreamcatcher\Obscure`) uses the same layout and profile:
+`~mods` goes next to its `obscure.exe`, and the demo archives
+(`datapack.hvp`, `datacach.hvp`, `strmpack_pc.hvp`) are read the same way.
 
 ### Final Exam
 
@@ -499,6 +508,11 @@ Then it:
    pointer and puts the code in a `.sforce`/`.sforce3` section; the loader
    validates both prologues and scans the section for its own signature.
 
+   The **US demo** is StarForce-packed: the code only matches
+   `SIG_OBSCURE1_NOFP` after the packer unpacks it, which happens after
+   `DllMain`. The loader therefore retries the install from
+   `DirectInput8Create`; in the demo the resolved target is `0x00538410`.
+
 For every **read** open:
 
 1. the path is normalized to the internal key (`data\menus\pause_pc.xmc` →
@@ -555,6 +569,10 @@ loader also patches the IAT of `binkw32.dll!BinkOpen`:
 
 If nothing matches, the original handle is passed through — the archive's video
 plays normally. With `videos = 0` the Bink hook is not installed at all.
+
+The US demo's StarForce-rebuilt import table has no name table
+(`OriginalFirstThunk == 0`), so the loader also locates the slot by matching the
+address returned by `GetProcAddress(binkw32.dll, "BinkOpen")`.
 
 ### Loose textures (`.dic`/`.dip`)
 
@@ -614,6 +632,11 @@ hook      : FAILED (prologue mismatch or alloc failure)
 and the game runs normally, just without mods. In that case the file-open
 function must be located again and `hook_va()` / `signature()` / `prologue()`
 updated in `src/lib.rs`.
+
+The US demo is a special case: StarForce hides the real code during `DllMain`,
+so the first install attempt is expected to fail and is retried from
+`DirectInput8Create`. The log then shows the normal `hook : installed` line with
+`hook_target: 0x00538410`; there is no separate configuration.
 
 Unknown executables are ignored on purpose: the DLL only acts when the host is
 `Obscure.exe`, `Obscure2.exe` or `final_exam.exe`, so dropping it next to

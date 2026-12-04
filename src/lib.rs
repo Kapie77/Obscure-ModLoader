@@ -241,7 +241,15 @@ const ARCHIVE_DIRS: [&str; 8] = [
 // ---------------------------------------------------------------------------
 
 static HOOKED: AtomicBool = AtomicBool::new(false);
-static HOOK_TRIED: AtomicBool = AtomicBool::new(false);
+/// Guards one hook-install attempt at a time. It is released on failure so a
+/// later call (e.g. `DirectInput8Create`, after a packer has unpacked the
+/// executable) can retry.
+static HOOK_INSTALLING: AtomicBool = AtomicBool::new(false);
+/// Number of hook-install attempts. The first one runs during DLL load and can
+/// legitimately fail on packed executables, so its failure is not reported.
+static HOOK_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+/// Set once a failed hook has been written to the log, to avoid repeating it.
+static HOOK_REPORTED: AtomicBool = AtomicBool::new(false);
 /// True when the host is Final Exam (no Bink: videos are `.ogv` files).
 static FINAL_EXAM: AtomicBool = AtomicBool::new(false);
 /// Resolved file-open address (preferred VA or signature match).
@@ -1904,6 +1912,57 @@ unsafe fn find_iat_slot(base: usize, dll: &str, names: &[&str]) -> Option<*mut u
     None
 }
 
+/// Fallback for packed executables whose import table has no name table
+/// (`OriginalFirstThunk == 0`, as StarForce produces). Match the DLL descriptor
+/// and use the IAT slot that currently holds the resolved function address.
+unsafe fn find_iat_slot_value(base: usize, dll: &str, real: usize) -> Option<*mut usize> {
+    if base == 0 || *(base as *const u16) != 0x5A4D {
+        return None; // MZ
+    }
+    let pe = base + *((base + 0x3C) as *const u32) as usize;
+    if *(pe as *const u32) != 0x0000_4550 {
+        return None; // PE\0\0
+    }
+    let opt = pe + 24;
+    let dd = match *(opt as *const u16) {
+        0x10B => opt + 96,  // PE32
+        0x20B => opt + 112, // PE32+
+        _ => return None,
+    };
+    let import_rva = *((dd + 8) as *const u32) as usize;
+    if import_rva == 0 {
+        return None;
+    }
+
+    let mut desc = base + import_rva;
+    for _ in 0..256 {
+        let name_rva = *((desc + 12) as *const u32) as usize;
+        let ft = *((desc + 16) as *const u32) as usize;
+        if name_rva == 0 || ft == 0 {
+            break;
+        }
+        if cstr_at((base + name_rva) as *const u8).eq_ignore_ascii_case(dll) {
+            let mut i = 0usize;
+            loop {
+                let slot = (base + ft + i * 4) as *mut usize;
+                let cur = *slot;
+                if cur == 0 {
+                    break;
+                }
+                if cur == real {
+                    return Some(slot);
+                }
+                i += 1;
+                if i > 8192 {
+                    break;
+                }
+            }
+        }
+        desc += 20;
+    }
+    None
+}
+
 /// Patch `binkw32.dll!BinkOpen` in the main module's IAT. Safe to call
 /// repeatedly: returns `false` while binkw32/the IAT is not ready yet.
 unsafe fn ensure_bink_hook() -> bool {
@@ -1944,7 +2003,12 @@ unsafe fn ensure_bink_hook() -> bool {
     }
 
     let base = GetModuleHandleW(std::ptr::null()) as usize;
-    let Some(slot) = find_iat_slot(base, "binkw32.dll", &["BinkOpen", "_BinkOpen@8", "BinkOpen@8"])
+    let Some(slot) = find_iat_slot(
+        base,
+        "binkw32.dll",
+        &["BinkOpen", "_BinkOpen@8", "BinkOpen@8"],
+    )
+    .or_else(|| find_iat_slot_value(base, "binkw32.dll", real))
     else {
         BINK_STATUS.store(4, Ordering::Relaxed);
         return false;
@@ -2107,6 +2171,7 @@ unsafe extern "C" fn redirect(path: *const u8, mode: i32) -> *const u8 {
     // Videos bypass CZFile::Open; patch BinkOpen as soon as binkw32 is loaded.
     if !BINK_DONE.load(Ordering::Relaxed) {
         ensure_bink_hook();
+        report_bink();
     }
 
     let Some(ctx_mutex) = CTX.get() else {
@@ -2280,12 +2345,30 @@ fn ensure_init() {
     let ctx_mutex = CTX.get_or_init(|| Mutex::new(Ctx::init(game)));
     FINAL_EXAM.store(game.is_final_exam(), Ordering::Relaxed);
 
-    if HOOKED.load(Ordering::Relaxed) || HOOK_TRIED.swap(true, Ordering::SeqCst) {
+    if HOOKED.load(Ordering::Relaxed) {
+        return;
+    }
+    // The first call happens during DLL load, before a packer such as
+    // StarForce has unpacked the executable. Keep the attempt guarded, but
+    // release the guard on failure so DirectInput8Create can retry later.
+    if HOOK_INSTALLING.swap(true, Ordering::SeqCst) {
         return;
     }
 
     let base = unsafe { GetModuleHandleW(std::ptr::null()) as usize };
     let ok = unsafe { install_hook(game) };
+    let attempt = HOOK_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
+    HOOK_INSTALLING.store(false, Ordering::SeqCst);
+
+    // The first attempt runs before a packer (StarForce) has unpacked the
+    // executable, so a failure there is expected. Wait for the retry from
+    // `DirectInput8Create` before reporting a failure.
+    if !ok {
+        if attempt == 1 || HOOK_REPORTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+    }
+
     let bink = if game.is_final_exam() {
         false
     } else {
