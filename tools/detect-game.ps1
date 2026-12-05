@@ -83,7 +83,8 @@ function Find-ObscureDir {
         $common = Join-Path $lib 'steamapps\common'
         if (-not (Test-Path $common)) { continue }
         $dir = Get-ChildItem -Path $common -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -ieq $Folder } |
+            Where-Object { $_.Name -ieq $Folder -or $_.Name -like "$Folder *" } |
+            Sort-Object { $_.Name -ine $Folder } |
             Select-Object -First 1
         if (-not $dir) { continue }
         foreach ($name in @($Exe, $Exe.ToLower())) {
@@ -135,7 +136,7 @@ function Find-ObscureDir {
     foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles,
             'C:\GOG Games', 'C:\Games', 'C:\Program Files\GOG Games')) {
         if (-not $base) { continue }
-        foreach ($name in @($Folder, 'Obscure', 'Obscure2', 'Final Exam')) {
+        foreach ($name in @($Folder, 'Obscure', 'Obscure2', 'Final Exam', 'Final Exam Demo')) {
             $candidates.Add((Join-Path $base $name))
         }
     }

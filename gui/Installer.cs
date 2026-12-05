@@ -141,7 +141,7 @@ namespace ObscureModLoader
             // Priority: Obscure 2, Obscure 1, Final Exam.
             List<string> candidates = new List<string>();
 
-            string[] folders = new string[] { "Obscure2", "Obscure", "Final Exam" };
+            string[] folders = new string[] { "Obscure2", "Obscure", "Final Exam", "Final Exam Demo" };
             List<string> commons = new List<string>();
             foreach (string lib in libraries) commons.Add(Path.Combine(lib, "steamapps", "common"));
             if (!string.IsNullOrEmpty(pf86)) commons.Add(Path.Combine(pf86, "Steam", "steamapps", "common"));
@@ -312,7 +312,7 @@ namespace ObscureModLoader
             string[] names = new string[]
             {
                 "Obscure2", "Obscure 2", "Obscure", "Obscure 1", "Obscure1",
-                "Final Exam", "FinalExam"
+                "Final Exam", "Final Exam Demo", "FinalExam"
             };
             foreach (string baseDir in bases)
                 foreach (string name in names)

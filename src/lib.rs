@@ -224,10 +224,14 @@ const SIG_OBSCURE2: &str = concat!(
     "8B CE E8 ?? ?? ?? ?? 8B 7D 08 3B FB 75 22 39 5D 28 75 52 ",
     "C7 46 08 D1 07 00 00"
 );
-/// File factory in Final Exam.
+/// File factory in Final Exam. The `push imm32` after the second `68` is the
+/// address of the temporary path buffer: `0x01363F90` in the full game and
+/// `0x01361F90` in the Steam demo, so it is masked out. Everything else is
+/// byte-identical in both builds (the demo just links the function 0x1500 bytes
+/// earlier, at `0x00C4F0D0` instead of `0x00C505F0`).
 const SIG_FINAL_EXAM: &str = concat!(
     "55 8B EC 81 EC 08 01 00 00 F7 45 0C 40 00 00 00 53 8B 5D 18 ",
-    "56 57 75 1A 68 04 01 00 00 8D 8D F8 FE FF FF 51 68 90 3F 36 01"
+    "56 57 75 1A 68 04 01 00 00 8D 8D F8 FE FF FF 51 68 ?? ?? ?? ??"
 );
 
 /// Archive names that may show up as an extra folder inside a mod. They are

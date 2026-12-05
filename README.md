@@ -20,22 +20,30 @@ works for all three games and picks the right profile from the executable name.
 
 ## Supported Versions
 
-| Game / release                                        | PC     |
-|-------------------------------------------------------|:------:|
-| Obscure 1 - original retail (CD), GOG, Steam, Russian (1C) | ✅ |
-| Obscure 1 - US demo (Dreamcatcher)                    |   ✅   |
-| Obscure 1 - Chinese retail (SafeDisc)                 | ✅ XP only |
-| Obscure 2                                             |   ✅   |
-| Final Exam                                            |   ✅   |
+| Game / release                                | PC         |
+|-----------------------------------------------|:----------:|
+| Obscure 1 - GOG, Steam, Russian retail (1C CD) | ✅         |
+| Obscure 1 - US demo (Dreamcatcher)            | ✅         |
+| Obscure 1 - Chinese retail (SafeDisc)         | ✅ XP only |
+| Obscure 1 - Western retail CD                 | ⏳ untested |
+| Obscure 2 - Steam                             | ✅         |
+| Obscure 2 - GOG, Western retail CD            | ⏳ untested |
+| Final Exam - Steam (full game)                | ✅         |
+| Final Exam - Steam demo                       | ✅         |
 
-The **Western retail CD, GOG, Steam and Russian (1C) releases of Obscure 1**
-all use the same `Obscure.exe` profile and `HV PackFile` archives. Two builds
-exist (with and without the frame pointer), so the loader carries a signature
-and prologue for each and picks whichever matches.
+The **GOG, Steam and Russian retail (1C CD) releases of Obscure 1** use the same
+`Obscure.exe` profile and `HV PackFile` archives. Two builds exist (with and
+without the frame pointer), so the loader carries a signature and prologue for
+each and picks whichever matches.
 
 The **US demo of Obscure 1** (installed by the Dreamcatcher demo) is also
 supported. StarForce only delays the hook until the executable is unpacked (see
 [Compatibility](#compatibility)).
+
+The **Western retail CDs of Obscure 1 and Obscure 2 have not been tested yet**,
+and neither has the GOG release of Obscure 2. They are expected to match the
+same profiles, but they stay marked as untested until the discs/files are
+checked.
 
 The **Chinese retail release of Obscure 1** (SafeDisc) is supported **on
 Windows XP only, for now**, with the separate XP-compatible DLL described in
@@ -84,8 +92,8 @@ From the release ZIP (no Rust needed):
 
 It copies the ready-made `dist\dinput8.dll` into the game folder and creates
 the `~mods` folder. The game is detected automatically (Steam libraries, GOG
-Galaxy and common folders; Obscure 2 first, then Obscure 1, then Final Exam); to
-point somewhere else:
+Galaxy and common folders; Obscure 2 first, then Obscure 1, then Final Exam);
+to point somewhere else:
 
 ```powershell
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure2"
@@ -189,8 +197,9 @@ Command line:
 
 `install.sh`:
 
-- searches for `Obscure2`, `Obscure` and `Final Exam` in every Steam Library
-  (including those listed in `libraryfolders.vdf`, and the Flatpak/Snap paths);
+- searches for `Obscure2`, `Obscure`, `Final Exam` and `Final Exam Demo` in
+  every Steam Library (including those listed in `libraryfolders.vdf`, and the
+  Flatpak/Snap paths);
 - copies `dist/dinput8.dll` (or builds/uses the build in `target/`), backs up the
   existing `dinput8.dll` and creates `~mods` + `modloader.ini`;
 - prints the launch option you need to paste into Steam at the end.
@@ -291,6 +300,12 @@ Final Exam\
     └─ Another Mod\
         └─ common\videos\dash.ogv
 ```
+
+The **Steam demo** (`Steam\steamapps\common\Final Exam Demo`) uses the same
+`final_exam.exe` profile, `~mods` layout and `.hvp` archives, so mods work
+exactly the same way. Its executable is SteamStub-packed: the hook is installed
+on the retry after the stub decrypts `.text`, and the file factory resolves to
+`0x00C4F0D0` instead of `0x00C505F0`.
 
 Final Exam (the Zoe engine) uses forward-slash paths internally, but a mod can
 use `\` or `/` — both are normalized. Use `tools/hvpfe.py` to see the exact
@@ -551,11 +566,11 @@ Then it:
 
    | Game       | Executable      | Hook target   | Stolen prologue               |
    |------------|-----------------|:-------------:|-------------------------------|
-   | Obscure 1  | `Obscure.exe`   | `0x00570410`  | `55 8B EC 6A FF` (5 bytes, Steam) or `64 A1 00 00 00 00 6A FF` (8 bytes, retail/GOG) |
+   | Obscure 1  | `Obscure.exe`   | `0x00570410`  | `55 8B EC 6A FF` (5 bytes, Steam) or `64 A1 00 00 00 00 6A FF` (8 bytes, Russian retail/GOG) |
    | Obscure 2  | `Obscure2.exe`  | `0x005935E0`  | `55 8B EC 6A FF` (5 bytes)    |
-   | Final Exam | `final_exam.exe`| `0x00C505F0`  | `55 8B EC 81 EC 08 01 00 00` (9 bytes) |
+   | Final Exam | `final_exam.exe`| `0x00C505F0` (demo: `0x00C4F0D0`) | `55 8B EC 81 EC 08 01 00 00` (9 bytes) |
 
-   The retail/GOG/Russian build of Obscure 1 was compiled without a frame
+   The Russian retail (1C)/GOG build of Obscure 1 was compiled without a frame
    pointer and puts the code in a `.sforce`/`.sforce3` section; the loader
    validates both prologues and scans the section for its own signature.
 
@@ -563,6 +578,11 @@ Then it:
    `SIG_OBSCURE1_NOFP` after the packer unpacks it, which happens after
    `DllMain`. The loader therefore retries the install from
    `DirectInput8Create`; in the demo the resolved target is `0x00538410`.
+
+   The **Final Exam Steam demo** is SteamStub-packed and uses the same retry.
+   After decryption its factory sits at `0x00C4F0D0`; the full game uses
+   `0x00C505F0`. The two builds differ only in the absolute path-buffer operand
+   (`push imm32`), which `SIG_FINAL_EXAM` wildcards, so one DLL covers both.
 
 For every **read** open:
 
@@ -574,12 +594,12 @@ For every **read** open:
    mod file with `CreateFileA`.
 
 Obscure 1/2 call `CZFile::Open` with the path on the stack and `mode == 1` for
-reads. Final Exam's file factory (`0x00C505F0`) receives the path in `eax`, an
-open kind (`1` = file) and a flags mask on the stack; `flags & 1` marks
-write/read-write opens, so only read opens (`kind == 1`, `flags & 1 == 0`) are
-substituted. The path then reaches `CreateFileA` through the physical
-(`FUN_00C60DF0`, flags 4) or buffered (`FUN_00C61420`, flags 2) reader — an
-absolute path works in both.
+reads. Final Exam's file factory (`0x00C505F0`, or `0x00C4F0D0` in the Steam
+demo) receives the path in `eax`, an open kind (`1` = file) and a flags mask on
+the stack; `flags & 1` marks write/read-write opens, so only read opens
+(`kind == 1`, `flags & 1 == 0`) are substituted. The path then reaches
+`CreateFileA` through the physical (`FUN_00C60DF0`, flags 4) or buffered
+(`FUN_00C61420`, flags 2) reader — an absolute path works in both.
 
 The image base is read from the loaded PE (not assumed to be `0x400000`), and
 the RVA is subtracted with overflow checks. If the hard-coded address does not
@@ -671,10 +691,10 @@ implements both the parser and the DXT1/DXT5 encoder.
 ### Compatibility
 
 The hook validates the game's prologue (`55 8B EC 6A FF` for the Steam builds,
-`64 A1 00 00 00 00 6A FF` for the retail/GOG Obscure 1, and
+`64 A1 00 00 00 00 6A FF` for the Russian retail/GOG Obscure 1, and
 `55 8B EC 81 EC 08 01 00 00` for Final Exam) before patching. If Steam updates
 an executable and the address changes, the loader tries the per-game signature
-first (Obscure 1 has one for the Steam build and one for the retail/GOG build). If neither works, the log shows:
+first (Obscure 1 has one for the Steam build and one for the Russian retail/GOG build). If neither works, the log shows:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
@@ -688,6 +708,10 @@ The US demo is a special case: StarForce hides the real code during `DllMain`,
 so the first install attempt is expected to fail and is retried from
 `DirectInput8Create`. The log then shows the normal `hook : installed` line with
 `hook_target: 0x00538410`; there is no separate configuration.
+
+The Final Exam Steam demo is also packed (SteamStub): the first attempt fails
+while `.text` is encrypted and is retried the same way. The log shows
+`hook_target: 0x00C4F0D0`; the full game reports `0x00C505F0`.
 
 The Chinese retail release uses the same retry mechanism: SafeDisc unpacks
 `Obscure.exe` during startup, so the first attempt fails and the second one
@@ -771,7 +795,7 @@ tools/parse_hvp.py  raw inspection of an .hvp header
 tools/imports.py    PE import table dump
 tools/exports.py    PE export table dump
 tools/build-gui.ps1 builds ObscureModLoader.exe (uses the .NET Framework csc)
-tools/detect-game.ps1 / detect-game.sh  find Obscure 1 / Obscure 2 / Final Exam in the Steam libraries
+tools/detect-game.ps1 / detect-game.sh  find Obscure 1 / Obscure 2 / Final Exam (full game or demo) in the Steam libraries
 tools/make_release.ps1    builds the release ZIP (Windows + Linux)
 ```
 
