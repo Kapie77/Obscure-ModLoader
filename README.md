@@ -25,9 +25,7 @@ works for all three games and picks the right profile from the executable name.
 | Obscure 1 - GOG, Steam, Russian retail (1C CD) | ✅         |
 | Obscure 1 - US demo (Dreamcatcher)            | ✅         |
 | Obscure 1 - Chinese retail (SafeDisc)         | ✅ XP only |
-| Obscure 1 - Western retail CD                 | ⏳ untested |
 | Obscure 2 - Steam                             | ✅         |
-| Obscure 2 - GOG, Western retail CD            | ⏳ untested |
 | Final Exam - Steam (full game)                | ✅         |
 | Final Exam - Steam demo                       | ✅         |
 
@@ -40,10 +38,8 @@ The **US demo of Obscure 1** (installed by the Dreamcatcher demo) is also
 supported. StarForce only delays the hook until the executable is unpacked (see
 [Compatibility](#compatibility)).
 
-The **Western retail CDs of Obscure 1 and Obscure 2 have not been tested yet**,
-and neither has the GOG release of Obscure 2. They are expected to match the
-same profiles, but they stay marked as untested until the discs/files are
-checked.
+The **original retail CD releases of Obscure 1 and Obscure 2 are still being
+tested** and will be added to this table once verified.
 
 The **Chinese retail release of Obscure 1** (SafeDisc) is supported **on
 Windows XP only, for now**, with the separate XP-compatible DLL described in

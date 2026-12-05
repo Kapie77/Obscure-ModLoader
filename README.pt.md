@@ -24,9 +24,7 @@ DLL serve para os três jogos e escolhe o perfil pelo nome do executável.
 | Obscure 1 — GOG, Steam, varejo russo (CD da 1C)         | ✅         |
 | Obscure 1 — demo americana (Dreamcatcher)               | ✅         |
 | Obscure 1 — varejo chinesa (SafeDisc)                   | ✅ só XP   |
-| Obscure 1 — varejo ocidental em CD                      | ⏳ não testado |
 | Obscure 2 — Steam                                       | ✅         |
-| Obscure 2 — GOG, varejo ocidental em CD                 | ⏳ não testado |
 | Final Exam — Steam (jogo completo)                      | ✅         |
 | Final Exam — demo da Steam                              | ✅         |
 
@@ -39,10 +37,8 @@ A **demo americana do Obscure 1** (instalada pela demo da Dreamcatcher) também 
 suportada. O StarForce apenas atrasa a instalação do hook até o executável ser
 descompactado (veja [Compatibilidade](#compatibilidade)).
 
-Os **CDs de varejo ocidentais do Obscure 1 e do Obscure 2 ainda não foram
-testados**, nem a versão GOG do Obscure 2. A expectativa é que usem os mesmos
-perfis, mas eles ficam marcados como não testados até os discos/arquivos serem
-verificados.
+As **versões de varejo em CD do Obscure 1 e do Obscure 2 ainda estão sendo
+testadas** e serão adicionadas à tabela quando verificadas.
 
 A **versão de varejo chinesa do Obscure 1** (SafeDisc) é suportada **só no
 Windows XP, por enquanto**, com a DLL compatível com XP descrita em
