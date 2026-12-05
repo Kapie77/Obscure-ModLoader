@@ -677,6 +677,10 @@ namespace ObscureModLoader
 
         private string statusText = "";
         private Color statusColor;
+        /// <summary>Folder found by the auto-detection, used only as the
+        /// starting point of the Browse dialog. The path field always starts
+        /// empty so the window never looks like it is tied to one game.</summary>
+        private readonly string detectedGame;
         private Rectangle pathPanelRect;
         private Rectangle logPanelRect;
 
@@ -789,7 +793,7 @@ namespace ObscureModLoader
 
             // Vista+ hint shown inside the empty path field (ignored on XP).
             Program.SendMessage(txtPath.Handle, 0x1501, (IntPtr)1,
-                "Paste the game folder or click Browse...");
+                "Game folder (e.g. C:\\Program Files\\Obscure)");
 
             Paint += FormPaint;
             MouseMove += FormMouseMove;
@@ -837,6 +841,8 @@ namespace ObscureModLoader
                     dialog.ShowNewFolderButton = false;
                     string current = txtPath.Text.Trim();
                     if (current.Length > 0 && Directory.Exists(current)) dialog.SelectedPath = current;
+                    else if (!string.IsNullOrEmpty(detectedGame) && Directory.Exists(detectedGame))
+                        dialog.SelectedPath = detectedGame;
                     if (dialog.ShowDialog(this) == DialogResult.OK)
                     {
                         txtPath.Text = dialog.SelectedPath;
@@ -865,25 +871,21 @@ namespace ObscureModLoader
 
             txtPath.TextChanged += delegate(object s, EventArgs e) { UpdateState(); };
 
-            string game = initialGame;
-            bool detected = false;
-            if (string.IsNullOrEmpty(game))
-            {
-                game = GameLocator.Find();
-                detected = !string.IsNullOrEmpty(game);
-            }
-
-            txtPath.Text = game ?? "";
+            // The window must not start with a game path filled in: all three
+            // games are supported, so showing one of them (whichever the
+            // detection happened to find first) would look like a hardcoded
+            // path. The field starts empty with a hint; the detection result is
+            // only used to open Browse... in the right folder.
+            detectedGame = string.IsNullOrEmpty(initialGame) ? GameLocator.Find() : null;
+            txtPath.Text = initialGame ?? "";
             txtPath.SelectionStart = txtPath.Text.Length;
             txtPath.SelectionLength = 0;
             UpdateState();
 
-            if (detected)
-                SetLog("Game found automatically:\r\n" + game + "\r\n\r\nClick INSTALL.");
-            else if (Installer.IsGameDir(game))
-                SetLog("Game folder:\r\n" + game + "\r\n\r\nClick INSTALL.");
+            if (!string.IsNullOrEmpty(initialGame) && Installer.IsGameDir(initialGame))
+                SetLog("Game folder:\r\n" + initialGame + "\r\n\r\nClick INSTALL.");
             else
-                SetLog("Drop the game folder here, use Browse..., or edit the path above.");
+                SetLog("Select the game folder: Browse..., drop it here, or paste the path.");
 
             if (!string.IsNullOrEmpty(screenshot))
                 SetupScreenshot(screenshot);

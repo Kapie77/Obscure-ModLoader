@@ -20,20 +20,27 @@ works for all three games and picks the right profile from the executable name.
 
 ## Supported Versions
 
-| Game                     | PC     |
-|--------------------------|:------:|
-| Obscure 1                |   ✅   |
-| Obscure 2                |   ✅   |
-| Final Exam               |   ✅   |
+| Game / release                                        | PC     |
+|-------------------------------------------------------|:------:|
+| Obscure 1 - original retail (CD), GOG, Steam, Russian (1C) | ✅ |
+| Obscure 1 - US demo (Dreamcatcher)                    |   ✅   |
+| Obscure 1 - Chinese retail (SafeDisc)                 | ✅ XP only |
+| Obscure 2                                             |   ✅   |
+| Final Exam                                            |   ✅   |
+
+The **Western retail CD, GOG, Steam and Russian (1C) releases of Obscure 1**
+all use the same `Obscure.exe` profile and `HV PackFile` archives. Two builds
+exist (with and without the frame pointer), so the loader carries a signature
+and prologue for each and picks whichever matches.
 
 The **US demo of Obscure 1** (installed by the Dreamcatcher demo) is also
-supported. It uses the same `Obscure.exe` profile and `HV PackFile` archives;
-StarForce only delays the hook until the executable is unpacked (see
+supported. StarForce only delays the hook until the executable is unpacked (see
 [Compatibility](#compatibility)).
 
-The **Chinese retail release of Obscure 1** (SafeDisc, Windows XP) is supported
-with the separate XP-compatible DLL described in
+The **Chinese retail release of Obscure 1** (SafeDisc) is supported **on
+Windows XP only, for now**, with the separate XP-compatible DLL described in
 [Windows XP (Chinese retail release)](#windows-xp-chinese-retail-release).
+
 
 ## Installation
 
@@ -43,11 +50,14 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
 
 ![Installer](docs/gui.png)
 
-- the game folder is found automatically (Steam libraries, GOG Galaxy, "App
-  Paths", uninstall records and common folders; Obscure 2 first, then Obscure 1,
-  then Final Exam); use **Browse...** or drag the folder onto the window to
-  install into another game. When nothing is found the field stays empty with a
-  hint, so just point it at the folder;
+- the path field starts **empty**, showing a hint such as
+  `Game folder (e.g. C:\Program Files\Obscure)`: type the folder, use
+  **Browse...** or drag the game folder onto the window. Detection (Steam
+  libraries, GOG Galaxy, "App Paths", uninstall records and common folders) only
+  opens **Browse...** in the folder it found, so the window never looks tied to
+  Obscure 2;
+- the background changes with the selected folder: `default.png` while nothing
+  is selected, then the artwork of Obscure 1, Obscure 2 or Final Exam;
 - **INSTALL** copies `dinput8.dll` and creates `~mods`;
 - **Uninstall** removes the DLL and keeps `~mods` (tick the checkbox to delete
   the mods too);
