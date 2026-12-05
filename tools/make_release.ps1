@@ -9,8 +9,10 @@
         README.md  README.pt.md  docs/gui.png
         install.ps1  uninstall.ps1    Windows command line
         install.sh  uninstall.sh      Linux command line
-        install-gui.sh                Linux GUI (zenity/kdialog)
-        dist/dinput8.dll
+        install-gui.sh                 Linux GUI (zenity/kdialog)
+        dist/dinput8.dll              Windows Vista/7/8/10/11 build
+        dist/dinput8_xp.dll           Windows XP build (SafeDisc retail)
+        dist/xpcompat.dll             XP shim required by dinput8_xp.dll
         gui/icon.png
         tools/detect-game.ps1
         tools/detect-game.sh
@@ -43,6 +45,8 @@ $files = @(
     "uninstall.sh",
     "install-gui.sh",
     "dist/dinput8.dll",
+    "dist/dinput8_xp.dll",
+    "dist/xpcompat.dll",
     "gui/icon.png",
     "docs/gui.png",
     "tools/detect-game.ps1",
@@ -60,7 +64,7 @@ $renames = @{
 foreach ($rel in $files) {
     $path = Join-Path $root ($rel -replace '/', '\')
     if (-not (Test-Path $path)) {
-        throw "missing file: $rel (run tools\build-gui.ps1 and check dist\dinput8.dll)"
+        throw "missing file: $rel (run tools\build-gui.ps1 and check dist\dinput8.dll, dist\dinput8_xp.dll and dist\xpcompat.dll)"
     }
 }
 

@@ -268,6 +268,9 @@ static VIDEOS_ENABLED: AtomicBool = AtomicBool::new(true);
 static TEXTURES_ENABLED: AtomicBool = AtomicBool::new(true);
 /// Last failure reason while installing the Bink hook (for `trace` logs).
 static BINK_STATUS: AtomicUsize = AtomicUsize::new(0);
+/// Set once the inline BinkOpen fallback has been attempted, so a build whose
+/// prologue is not recognised is not patched over and over.
+static BINK_INLINE_TRIED: AtomicBool = AtomicBool::new(false);
 
 type FnSetFilePointer = unsafe extern "system" fn(*mut c_void, i32, *mut i32, u32) -> u32;
 /// `kernel32!SetFilePointer`, used to read the archive entry offset from the
@@ -1963,6 +1966,90 @@ unsafe fn find_iat_slot_value(base: usize, dll: &str, real: usize) -> Option<*mu
     None
 }
 
+/// Length of a BinkOpen prologue that can be moved wholesale into a
+/// trampoline.  Only the patterns found in shipped binkw32 builds are listed;
+/// an unknown prologue is left untouched instead of being cut mid-instruction.
+unsafe fn bink_prologue_len(p: *const u8) -> Option<usize> {
+    let h = std::slice::from_raw_parts(p, 16);
+    if h[0] == 0x81 && h[1] == 0xEC {
+        return Some(6); // sub esp, imm32
+    }
+    if h[0] == 0x8B && h[1] == 0xFF && h[2] == 0x55 && h[3] == 0x8B && h[4] == 0xEC {
+        return Some(5); // mov edi, edi; push ebp; mov ebp, esp
+    }
+    if h[0] == 0x55 && h[1] == 0x8B && h[2] == 0xEC {
+        if h[3] == 0x81 && h[4] == 0xEC {
+            return Some(9); // push ebp; mov ebp, esp; sub esp, imm32
+        }
+        if h[3] == 0x83 && h[4] == 0xEC {
+            return Some(6); // push ebp; mov ebp, esp; sub esp, imm8
+        }
+        if h[3] == 0x6A {
+            return Some(5); // push ebp; mov ebp, esp; push imm8
+        }
+    }
+    None
+}
+
+/// Detour `binkw32!BinkOpen` in the DLL itself.  The SafeDisc-packed Chinese
+/// build rebuilds its import table at runtime, so the PE-header import
+/// descriptors no longer name binkw32 and the IAT search cannot find the slot;
+/// patching the export works regardless of how the game reaches it.
+unsafe fn hook_bink_inline(real: usize) -> bool {
+    if real == 0 {
+        return false;
+    }
+    let p = real as *mut u8;
+    let Some(stolen) = bink_prologue_len(p) else {
+        BINK_STATUS.store(8, Ordering::Relaxed);
+        return false;
+    };
+
+    let tramp = VirtualAlloc(
+        std::ptr::null_mut(),
+        64,
+        MEM_COMMIT | MEM_RESERVE,
+        PAGE_EXECUTE_READWRITE,
+    ) as *mut u8;
+    if tramp.is_null() {
+        BINK_STATUS.store(9, Ordering::Relaxed);
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(p, tramp, stolen);
+    emit_jmp(tramp, stolen, real + stolen);
+
+    let mut old = 0u32;
+    if VirtualProtect(
+        p as *mut c_void,
+        stolen,
+        PAGE_EXECUTE_READWRITE,
+        &mut old,
+    ) == 0
+    {
+        BINK_STATUS.store(9, Ordering::Relaxed);
+        return false;
+    }
+    emit_jmp(p, 0, bink_open as *const () as usize);
+    for i in 5..stolen {
+        *p.add(i) = 0x90;
+    }
+    VirtualProtect(p as *mut c_void, stolen, old, &mut old);
+    FlushInstructionCache(GetCurrentProcess(), p as *const c_void, stolen);
+
+    REAL_BINK_OPEN.store(tramp as usize, Ordering::SeqCst);
+    BINK_DONE.store(true, Ordering::Release);
+    true
+}
+
+/// Try the inline fallback once.  A failed prologue check must not be repeated
+/// on every file open.
+unsafe fn hook_bink_inline_once(real: usize) -> bool {
+    if BINK_INLINE_TRIED.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    hook_bink_inline(real)
+}
+
 /// Patch `binkw32.dll!BinkOpen` in the main module's IAT. Safe to call
 /// repeatedly: returns `false` while binkw32/the IAT is not ready yet.
 unsafe fn ensure_bink_hook() -> bool {
@@ -2011,7 +2098,7 @@ unsafe fn ensure_bink_hook() -> bool {
     .or_else(|| find_iat_slot_value(base, "binkw32.dll", real))
     else {
         BINK_STATUS.store(4, Ordering::Relaxed);
-        return false;
+        return hook_bink_inline_once(real);
     };
 
     // Needed to read the current archive position from the handle Bink gets.
@@ -2027,7 +2114,7 @@ unsafe fn ensure_bink_hook() -> bool {
     let mut old = 0u32;
     if VirtualProtect(page as *mut c_void, 0x1000, PAGE_READWRITE, &mut old) == 0 {
         BINK_STATUS.store(5, Ordering::Relaxed);
-        return false;
+        return hook_bink_inline_once(real);
     }
     REAL_BINK_OPEN.store(real, Ordering::SeqCst);
     *slot = bink_open as *const () as usize;

@@ -30,6 +30,10 @@ suportada. Ela usa o mesmo perfil `Obscure.exe` e os mesmos arquivos `HV
 PackFile`; o StarForce apenas atrasa a instalação do hook até o executável ser
 descompactado (veja [Compatibilidade](#compatibilidade)).
 
+A **versão de varejo chinesa do Obscure 1** (SafeDisc, Windows XP) é suportada
+com a DLL compatível com XP descrita em
+[Windows XP (versão chinesa de varejo)](#windows-xp-versão-chinesa-de-varejo).
+
 ## Instalação
 
 ### Windows — instalador gráfico (mais fácil)
@@ -92,7 +96,9 @@ Para desinstalar:
 
 O script compila com o `cargo` (target `i686-pc-windows-msvc`), copia a
 `dinput8.dll` recém-compilada para a pasta do jogo e cria a `~mods`. Use
-`-SkipBuild` para instalar a `dist\dinput8.dll` sem compilar.
+`-SkipBuild` para instalar a `dist\dinput8.dll` sem compilar. A build normal
+targeta Windows Vista ou mais novo; no Windows XP o script sempre usa a
+`dist\dinput8_xp.dll` pronta.
 
 ### Na mão
 
@@ -108,6 +114,43 @@ que contém o executável do jogo, e crie a pasta `~mods` ao lado dele:
 
 > O Obscure 2 já usa `d3d9.dll` (dxwrapper). Não há conflito: o `dinput8.dll` é
 > um arquivo separado e o dxwrapper está com `EnableDinput8Wrapper = 0`.
+
+### Windows XP (versão chinesa de varejo)
+
+A versão chinesa de varejo do Obscure 1 é uma build de Windows XP empacotada com
+SafeDisc. A DLL normal importa APIs de Vista+, então o ZIP do release também traz
+um par compatível com XP:
+
+```
+dist\dinput8_xp.dll     proxy compatível com XP
+dist\xpcompat.dll       DLL auxiliar carregada pelo proxy XP
+```
+
+No Windows XP, o `install.ps1` detecta o sistema e usa esse par automaticamente:
+
+```powershell
+.\install.ps1 -GamePath "C:\Program Files\Obscure"
+```
+
+Para instalar na mão, copie os dois arquivos para a pasta do jogo e renomeie o
+proxy:
+
+```
+C:\Program Files\Obscure\dinput8.dll    <- dist\dinput8_xp.dll
+C:\Program Files\Obscure\xpcompat.dll   <- dist\xpcompat.dll
+```
+
+Observações:
+
+- Mantenha o CD original montado. O loader não contorna o SafeDisc; ele espera o
+  packer descompactar o `Obscure.exe` e só então instala o hook.
+- O `ObscureModLoader.exe` gráfico targeta Windows moderno. No XP use o
+  `install.ps1` ou copie os dois arquivos na mão.
+- A DLL de XP também carrega em versões mais novas do Windows, mas a
+  `dist\dinput8.dll` normal é menor e é a usada pelo instalador nesses sistemas.
+- Texturas e mods de arquivos soltos funcionam na build chinesa. As cutscenes
+  ficam no `datapack.hvp` em vez do `kinepack.hvp`, então overrides de vídeo
+  `.bik` não fazem parte do caminho testado nessa versão.
 
 ### Linux (Proton/Wine)
 
@@ -639,6 +682,14 @@ A demo americana é um caso à parte: o StarForce esconde o código real durante
 repetida no `DirectInput8Create`. O log então mostra a linha normal
 `hook : installed` com `hook_target: 0x00538410`; não há configuração extra.
 
+A versão chinesa de varejo usa o mesmo mecanismo de retry: o SafeDisc
+descompacta o `Obscure.exe` durante o boot, então a primeira tentativa falha e a
+segunda (no `DirectInput8Create`) encontra `hook_target: 0x0053D170`. Não é
+preciso assinatura nova. No Windows XP também é necessário o `xpcompat.dll`,
+porque o runtime moderno do Rust pede `FindFirstFileExW` com `FindExInfoBasic`,
+que o XP rejeita com `ERROR_INVALID_PARAMETER`; o shim cai para
+`FindExInfoStandard` para que a `~mods` seja lida corretamente.
+
 Executáveis desconhecidos são ignorados de propósito: a DLL só age quando o host
 é `Obscure.exe`, `Obscure2.exe` ou `final_exam.exe`, então colocá-la ao lado de
 outro jogo não faz nada.
@@ -656,7 +707,8 @@ outro jogo não faz nada.
 - Os vídeos usam a posição do `KINEPACK.HVP` para serem identificados; se um dia
   o jogo abrir vídeo de outro `.hvp`, o hook precisa ser estendido. Isso vale só
   para o hook de `.bik` dos Obscure — os `.ogv` do Final Exam passam pelo hook
-  de caminho normal.
+  de caminho normal. A versão chinesa de varejo guarda as cutscenes no
+  `datapack.hvp`, então overrides de `.bik` não estão disponíveis nela.
 - Texturas soltas só substituem o **mip 0**; os mips menores continuam os
   originais (é o mesmo comportamento da ferramenta). Como o tamanho do mip 0 é
   fixo, a imagem é redimensionada para as dimensões originais.
@@ -700,7 +752,13 @@ install.sh          instalador do Linux (Proton/Wine)
 uninstall.sh        desinstalador do Linux
 install-gui.sh      instalador gráfico do Linux (zenity/kdialog)
 build.sh            compila cross para Windows 32-bit (Linux, mingw-w64)
-dist/dinput8.dll    DLL pronta (não precisa compilar)
+dist/dinput8.dll    DLL pronta para Vista ou mais novo (não precisa compilar)
+dist/dinput8_xp.dll DLL pronta compatível com XP (varejo chinês / SafeDisc)
+dist/xpcompat.dll   shim de XP exigido pela dinput8_xp.dll
+xpcompat/xpcompat.c fonte do shim de XP (sem CRT, encaminha para KERNEL32)
+tools/build_xp.ps1  gera dist/dinput8_xp.dll + dist/xpcompat.dll
+tools/patch_xp_imports.py  redireciona os imports de KERNEL32 da DLL para o xpcompat
+tools/make_xpcompat_def.py gera o xpcompat.def a partir da DLL compilada
 tools/hvp.py        leitor de .hvp do Obscure 2 + descompressor LZO1X
 tools/hvp1.py       leitor de .hvp do Obscure 1 + zlib (list/extract/dump/info)
 tools/hvpfe.py      leitor de .hvp do Final Exam (v5) + LZO1X (info/list/extract/dump)
@@ -723,6 +781,13 @@ Build manual (Windows):
 ```powershell
 rustup target add i686-pc-windows-msvc
 cargo build --release --target i686-pc-windows-msvc
+```
+
+Build para Windows XP (CRT estático + shim xpcompat; precisa do MSVC Build Tools
+e de Python com `pefile`):
+
+```powershell
+.\tools\build_xp.ps1
 ```
 
 Build manual (Linux, cross-compile):

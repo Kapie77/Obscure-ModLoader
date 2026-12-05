@@ -75,6 +75,13 @@ if (Test-Path $bak) {
     Write-Host "Backup restored: $dll" -ForegroundColor Green
 }
 
+# Windows XP support files (only present when the XP-compatible DLL was used).
+$shim = Join-Path $GamePath "xpcompat.dll"
+if (Test-Path $shim) {
+    Remove-Item $shim -Force
+    Write-Host "Removed: $shim" -ForegroundColor Green
+}
+
 $mods = Join-Path $GamePath "~mods"
 if ($RemoveMods -and (Test-Path $mods)) {
     Remove-Item $mods -Recurse -Force

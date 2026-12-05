@@ -24,6 +24,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$isXp = [Environment]::OSVersion.Version.Major -lt 6
 
 $detect = Join-Path $root "tools\detect-game.ps1"
 if (Test-Path $detect) { . $detect }
@@ -71,8 +72,16 @@ $gameLabel = Get-GameLabel $GamePath
 
 $built = Join-Path $root "target\i686-pc-windows-msvc\release\dinput8.dll"
 $dist  = Join-Path $root "dist\dinput8.dll"
+if ($isXp) {
+    # The normal build imports Vista+ APIs.  Windows XP needs the static-CRT
+    # build whose kernel32 imports go through xpcompat.dll instead.
+    $dist = Join-Path $root "dist\dinput8_xp.dll"
+}
 
-$build = -not $SkipBuild
+$build = (-not $SkipBuild) -and (-not $isXp)
+if ($isXp) {
+    Write-Host "==> Windows XP: using the prebuilt XP-compatible DLL." -ForegroundColor Cyan
+}
 if ($build -and -not (Test-Path (Join-Path $root "Cargo.toml"))) {
     Write-Host "==> source code not found (Cargo.toml); using the prebuilt DLL." -ForegroundColor Yellow
     $build = $false
@@ -108,10 +117,14 @@ if ($build) {
     }
 }
 
-$dll = $built
-if (-not (Test-Path $dll)) { $dll = $dist }
+if ($isXp) {
+    $dll = $dist
+} else {
+    $dll = $built
+    if (-not (Test-Path $dll)) { $dll = $dist }
+}
 if (-not (Test-Path $dll)) {
-    throw "dinput8.dll was not found. Build it with cargo or put the prebuilt DLL in dist\dinput8.dll."
+    throw "dinput8.dll was not found. Build it with cargo or put the prebuilt DLL in $dist."
 }
 
 foreach ($proc in @("Obscure", "Obscure2", "final_exam")) {
@@ -129,6 +142,15 @@ if (Test-Path $target) {
 Write-Host "==> Installing into $GamePath ($gameLabel)" -ForegroundColor Cyan
 Copy-Item $dll $target -Force
 
+$xpShim = Join-Path $GamePath "xpcompat.dll"
+if ($isXp) {
+    $shim = Join-Path $root "dist\xpcompat.dll"
+    if (-not (Test-Path $shim)) {
+        throw "xpcompat.dll was not found in dist. It is required by the XP-compatible dinput8.dll."
+    }
+    Copy-Item $shim $xpShim -Force
+}
+
 $mods = Join-Path $GamePath "~mods"
 New-Item -ItemType Directory -Force -Path $mods | Out-Null
 $ini = Join-Path $mods "modloader.ini"
@@ -143,12 +165,17 @@ textures = 1
 "@ | Set-Content -Encoding ASCII $ini
 }
 
-$hash = (Get-FileHash $target -Algorithm SHA256).Hash
+$hash = if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+    (Get-FileHash $target -Algorithm SHA256).Hash
+} else {
+    "(SHA-256 unavailable on Windows PowerShell 2.0)"
+}
 
 Write-Host ""
 Write-Host "Installed." -ForegroundColor Green
 Write-Host "  Game: $gameLabel"
 Write-Host "  DLL : $target"
+if ($isXp) { Write-Host "  Shim: $xpShim" }
 Write-Host "  SHA : $hash"
 Write-Host "  Mods: $mods"
 Write-Host ""

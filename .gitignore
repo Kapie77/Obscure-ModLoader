@@ -1,4 +1,12 @@
 /target
+/target_xp
 *.pdb
 *.zip
 shots/
+/images/
+__pycache__/
+*.pyc
+/xpcompat/*.obj
+/xpcompat/*.lib
+/xpcompat/*.exp
+/xpcompat/*.dll

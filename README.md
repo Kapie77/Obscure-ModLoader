@@ -31,6 +31,10 @@ supported. It uses the same `Obscure.exe` profile and `HV PackFile` archives;
 StarForce only delays the hook until the executable is unpacked (see
 [Compatibility](#compatibility)).
 
+The **Chinese retail release of Obscure 1** (SafeDisc, Windows XP) is supported
+with the separate XP-compatible DLL described in
+[Windows XP (Chinese retail release)](#windows-xp-chinese-retail-release).
+
 ## Installation
 
 ### Windows - graphical installer (easiest)
@@ -93,7 +97,8 @@ To uninstall:
 
 The script builds with `cargo` (target `i686-pc-windows-msvc`), copies the fresh
 `dinput8.dll` into the game folder and creates `~mods`. Use `-SkipBuild` to
-install `dist\dinput8.dll` instead of building.
+install `dist\dinput8.dll` instead of building. The normal build targets Windows
+Vista or newer; Windows XP always uses the prebuilt `dist\dinput8_xp.dll`.
 
 ### By hand
 
@@ -110,6 +115,42 @@ contains the game executable, and create a `~mods` folder next to it:
 > Obscure 2 already uses `d3d9.dll` (dxwrapper). There is no conflict:
 > `dinput8.dll` is a separate file and dxwrapper is configured with
 > `EnableDinput8Wrapper = 0`.
+
+### Windows XP (Chinese retail release)
+
+The Chinese retail release of Obscure 1 is a SafeDisc-packed Windows XP build.
+The normal DLL imports Vista+ APIs, so the release ZIP also ships an
+XP-compatible pair:
+
+```
+dist\dinput8_xp.dll     XP-compatible proxy
+dist\xpcompat.dll       helper DLL loaded by the XP proxy
+```
+
+On Windows XP, `install.ps1` detects the OS and uses them automatically:
+
+```powershell
+.\install.ps1 -GamePath "C:\Program Files\Obscure"
+```
+
+To install by hand, copy both files into the game folder and rename the proxy:
+
+```
+C:\Program Files\Obscure\dinput8.dll    <- dist\dinput8_xp.dll
+C:\Program Files\Obscure\xpcompat.dll   <- dist\xpcompat.dll
+```
+
+Notes:
+
+- Keep the original CD mounted. The loader does not bypass SafeDisc; it waits
+  for the packer to unpack `Obscure.exe` and then installs the file hook.
+- The graphical `ObscureModLoader.exe` targets modern Windows. On XP use
+  `install.ps1` or copy the two files by hand.
+- The XP DLL also loads on later Windows versions, but the normal
+  `dist\dinput8.dll` is smaller and is what the installer uses there.
+- Textures and regular loose-file mods work on the Chinese build. Cutscenes are
+  stored in `datapack.hvp` instead of `kinepack.hvp`, so `.bik` video overrides
+  are not part of the tested path for this release.
 
 ### Linux (Proton/Wine)
 
@@ -638,6 +679,14 @@ so the first install attempt is expected to fail and is retried from
 `DirectInput8Create`. The log then shows the normal `hook : installed` line with
 `hook_target: 0x00538410`; there is no separate configuration.
 
+The Chinese retail release uses the same retry mechanism: SafeDisc unpacks
+`Obscure.exe` during startup, so the first attempt fails and the second one
+(from `DirectInput8Create`) finds `hook_target: 0x0053D170`. No extra signature
+is needed. Windows XP additionally needs `xpcompat.dll`, because the modern Rust
+runtime asks `FindFirstFileExW` for `FindExInfoBasic`, which XP rejects with
+`ERROR_INVALID_PARAMETER`; the shim falls back to `FindExInfoStandard` so
+`~mods` is scanned correctly.
+
 Unknown executables are ignored on purpose: the DLL only acts when the host is
 `Obscure.exe`, `Obscure2.exe` or `final_exam.exe`, so dropping it next to
 another game does nothing.
@@ -654,7 +703,8 @@ another game does nothing.
 - Videos are identified by their position in `KINEPACK.HVP`; if a game ever
   opens video from another `.hvp`, the hook needs to be extended. This applies
   to the Obscure `.bik` hook only — Final Exam `.ogv` videos go through the
-  normal path hook.
+  normal path hook. The Chinese retail release stores cutscenes in
+  `datapack.hvp`, so `.bik` overrides are not available there.
 - Loose textures only replace **mip 0**; the smaller mips stay original (same
   behavior as the tool). Since the mip 0 size is fixed, the image is resized to
   the original dimensions.
@@ -698,6 +748,12 @@ uninstall.sh        Linux uninstaller
 install-gui.sh      Linux GUI installer (zenity/kdialog)
 build.sh            cross-compiles for 32-bit Windows (Linux, mingw-w64)
 dist/dinput8.dll    ready-made DLL (no build needed)
+dist/dinput8_xp.dll ready-made XP-compatible DLL (Chinese retail / SafeDisc)
+dist/xpcompat.dll   XP shim required by dinput8_xp.dll
+xpcompat/xpcompat.c XP shim source (no C runtime, forwards to KERNEL32)
+tools/build_xp.ps1  builds dist/dinput8_xp.dll + dist/xpcompat.dll
+tools/patch_xp_imports.py  redirects the DLL's KERNEL32 imports to xpcompat
+tools/make_xpcompat_def.py generates xpcompat.def from the built DLL
 tools/hvp.py        Obscure 2 .hvp reader + LZO1X decompressor (list/extract/dump)
 tools/hvp1.py       Obscure 1 .hvp reader + zlib (list/extract/dump/info)
 tools/hvpfe.py      Final Exam .hvp (v5) reader + LZO1X (info/list/extract/dump)
@@ -719,6 +775,13 @@ Manual build (Windows):
 ```powershell
 rustup target add i686-pc-windows-msvc
 cargo build --release --target i686-pc-windows-msvc
+```
+
+Windows XP build (static CRT + xpcompat shim; needs MSVC Build Tools and Python
+with `pefile`):
+
+```powershell
+.\tools\build_xp.ps1
 ```
 
 Manual build (Linux, cross-compile):

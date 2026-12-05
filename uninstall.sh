@@ -73,6 +73,12 @@ if [ -f "$DLL.bak" ]; then
     echo "Backup restored: $DLL"
 fi
 
+# Windows XP support file (only present when the XP-compatible DLL was used).
+if [ -f "$GAME_PATH/xpcompat.dll" ]; then
+    rm -f "$GAME_PATH/xpcompat.dll"
+    echo "Removed: $GAME_PATH/xpcompat.dll"
+fi
+
 MODS=""
 for d in "$GAME_PATH"/*; do
     [ -d "$d" ] || continue
