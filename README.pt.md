@@ -62,7 +62,8 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
   está selecionado e depois a arte do Obscure 1, do Obscure 2 ou do Final Exam;
 - **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
 - **Widescreen fix (16:9)** liga a correção opcional de projeção Hor+ do
-  Obscure 1 e do Obscure 2 (desligada por padrão; indisponível no Final Exam);
+  Obscure 1 (desligada por padrão; indisponível no Final Exam; veja as
+  [observações de widescreen](#widescreen-169) para o Obscure 2);
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
 - **Open ~mods** abre a pasta de mods.
@@ -377,11 +378,14 @@ loader também remove os nomes `load\`/`cache\` dos arquivos.
 
 ## Widescreen (16:9)
 
-Obscure 1 e Obscure 2 foram feitos em torno de uma projeção fixa, então mudar
-só a resolução nas opções do jogo estica a imagem: a cena 3D mantém o campo de
-visão original e tudo fica mais "largo". O loader pode corrigir isso
-opcionalmente com uma projeção Hor+: o campo de visão vertical é preservado e o
-horizontal cresce para preencher a tela.
+O Obscure 1 foi feito em torno de uma projeção fixa, então mudar só a
+resolução nas opções do jogo estica a imagem: a cena 3D mantém o campo de visão
+original e tudo fica mais "largo". O loader pode corrigir isso opcionalmente
+com uma projeção Hor+: o campo de visão vertical é preservado e o horizontal
+cresce para preencher a tela. **O Obscure 2 ainda não é suportado** — o motor
+dele mantém o mundo 3D numa área 4:3 fixa mesmo com o viewport e a projeção
+corrigidos, então a imagem continua com barras laterais (veja a observação
+abaixo).
 
 Fica **desligado por padrão**. Ligue pela caixa **Widescreen fix (16:9)** no
 instalador ou adicionando esta linha em `~mods\modloader.ini`:
@@ -394,9 +398,14 @@ Observações:
 
 - coloque o próprio jogo numa resolução 16:9 (por exemplo 1920x1080) nas opções
   de vídeo; a correção usa o aspecto do viewport atual;
-- funciona no Obscure 1 e no Obscure 2 que importam
-  `d3d9.dll!Direct3DCreate9`; as versões da Steam são as testadas até agora.
-  O Final Exam não precisa e a caixa fica desabilitada nesse jogo;
+- funciona no Obscure 1 da Steam (única versão testada até agora); é preciso que
+  o jogo importe `d3d9.dll!Direct3DCreate9`. O Final Exam não precisa e a caixa
+  fica desabilitada nesse jogo;
+- **Obscure 2:** os hooks são instalados e o log mostra o viewport e a projeção
+  mais largos, mas o motor continua desenhando o mundo dentro da área 4:3
+  original, então o resultado é visualmente igual ao widescreen desligado. Não
+  espere uma imagem widescreen no Obscure 2 por enquanto;
+- desligar a opção restaura a renderização original exatamente;
 - só matrizes de projeção em perspectiva são alteradas. Elementos 2D/HUD e
   vídeos pré-renderizados mantêm o layout e o aspecto originais;
 - se o hook não puder ser instalado, o jogo roda exatamente como antes e o log
@@ -689,8 +698,15 @@ Com `widescreen = 1`, a DLL patch da entrada da IAT do módulo principal para
 `m[5] / aspect` (Hor+); a escala vertical não muda. Projeções ortográficas
 (`m[15] != 0`), matrizes não finitas e a matriz do chamador ficam intocadas. O
 aspecto vem de `GetViewport`, com o back buffer e a janela de foco como
-alternativas. O executável do jogo nunca é modificado, e o Final Exam é
+alternativas. Um viewport 4:3 centralizado de altura cheia é alargado até o
+back buffer e a projeção atual é reaplicada — é isso que faz o Obscure 1
+preencher a tela. O executável do jogo nunca é modificado, e o Final Exam é
 ignorado.
+
+No Obscure 2 os mesmos hooks são instalados e o log mostra o viewport e uma
+projeção Hor+, mas o motor continua confinando o mundo à área 4:3 original na
+hora de apresentar, então a saída não muda. Isso exige uma correção no nível do
+motor e não faz parte desta versão.
 
 ### Texturas soltas (`.dic`/`.dip`)
 
@@ -807,7 +823,8 @@ outro jogo não faz nada.
   `trace = 1` só aparece depois do boot (longo) do jogo.
 - **Widescreen:** só a projeção 3D em perspectiva é corrigida. HUD, menus e
   vídeos pré-renderizados mantêm o layout original e podem continuar em 4:3.
-  As versões da Steam são as únicas testadas até agora.
+  O Obscure 1 (Steam) é a única versão em que o viewport alargado está
+  confirmado; veja a seção de widescreen para o Obscure 2.
 
 ---
 

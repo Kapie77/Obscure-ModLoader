@@ -64,7 +64,8 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
   is selected, then the artwork of Obscure 1, Obscure 2 or Final Exam;
 - **INSTALL** copies `dinput8.dll` and creates `~mods`;
 - **Widescreen fix (16:9)** enables the optional Hor+ projection fix for
-  Obscure 1 and 2 (off by default; not available for Final Exam);
+  Obscure 1 (off by default; not available for Final Exam; see the
+  [widescreen notes](#widescreen-169) for Obscure 2);
 - **Uninstall** removes the DLL and keeps `~mods` (tick the checkbox to delete
   the mods too);
 - **Open ~mods** opens the mods folder.
@@ -377,11 +378,13 @@ Exam the loader also strips the `load\`/`cache\` archive names.
 
 ## Widescreen (16:9)
 
-Obscure 1 and Obscure 2 were built around a fixed projection, so only changing
-the resolution in the game options stretches the image: the 3D scene keeps the
-original field of view and everything looks wider. The loader can optionally
-fix this with a Hor+ projection: the vertical field of view is preserved and
-the horizontal one grows to fill the screen.
+Obscure 1 was built around a fixed projection, so only changing the resolution
+in the game options stretches the image: the 3D scene keeps the original field
+of view and everything looks wider. The loader can optionally fix this with a
+Hor+ projection: the vertical field of view is preserved and the horizontal one
+grows to fill the screen. **Obscure 2 is not supported yet** — its engine keeps
+the 3D world in a fixed 4:3 area even when the viewport and projection are
+corrected, so the image stays pillarboxed (see the note below).
 
 This is **off by default**. Enable it with the **Widescreen fix (16:9)**
 checkbox in the installer, or by adding this line to `~mods\modloader.ini`:
@@ -394,9 +397,14 @@ Notes:
 
 - set the game itself to a 16:9 resolution (for example 1920x1080) in its video
   options; the fix uses the aspect of the current viewport;
-- works on Obscure 1 and Obscure 2 builds that import
-  `d3d9.dll!Direct3DCreate9`; the Steam releases are the ones tested so far.
-  Final Exam does not need it and the checkbox is disabled for that game;
+- works on the Obscure 1 Steam release (the only build tested so far); it needs
+  the game to import `d3d9.dll!Direct3DCreate9`. Final Exam does not need it and
+  the checkbox is disabled for that game;
+- **Obscure 2:** the hooks install and the log reports the wider viewport and
+  projection, but the engine still draws the world inside its original 4:3
+  area, so the result is visually identical to widescreen off. Do not expect a
+  widescreen image on Obscure 2 yet;
+- turning the option off restores the original rendering exactly;
 - only perspective projection matrices are changed. 2D/HUD elements and
   pre-rendered videos keep their original layout and aspect;
 - if the hook cannot be installed, the game runs exactly as before and the log
@@ -685,8 +693,15 @@ With `widescreen = 1`, the DLL patches the main module's IAT entry for
 `m[5] / aspect` (Hor+); the vertical scale is untouched. Orthographic
 projections (`m[15] != 0`), non-finite matrices and the caller's matrix are
 left alone. The aspect comes from `GetViewport`, with the back-buffer and the
-focus window as fallbacks. The game executable itself is never modified, and
+focus window as fallbacks. A full-height, centered 4:3 viewport is widened to
+the back buffer and the current projection is re-applied, which is what makes
+Obscure 1 fill the screen. The game executable itself is never modified, and
 Final Exam is skipped.
+
+Obscure 2 installs the same hooks and the log shows the wider viewport and a
+Hor+ projection, but the engine still confines the world to its original 4:3
+area at present time, so the output is unchanged. That needs an engine-level
+fix and is not part of this release.
 
 ### Loose textures (`.dic`/`.dip`)
 
@@ -800,7 +815,8 @@ another game does nothing.
   its (long) boot.
 - **Widescreen:** only the 3D perspective projection is corrected. The HUD,
   menus and pre-rendered videos keep their original layout and may still look
-  4:3. The Steam releases are the only ones tested so far.
+  4:3. Obscure 1 (Steam) is the only build where the expanded viewport is
+  confirmed working; see the widescreen section for Obscure 2.
 
 ---
 

@@ -9,12 +9,19 @@
 //!
 //! 1. the main module's IAT entry for `d3d9.dll!Direct3DCreate9`;
 //! 2. `IDirect3D9::CreateDevice` on the returned object, to get the device;
-//! 3. `IDirect3DDevice9::SetTransform` on the device vtable.
+//! 3. `IDirect3DDevice9::SetTransform` on the device vtable;
+//! 4. `IDirect3DDevice9::SetViewport` to widen the pillarboxed 3D viewport.
 //!
 //! Only `D3DTS_PROJECTION` is touched. The vertical scale (`m[5]`) is kept and
 //! the horizontal scale becomes `m[5] / aspect` (Hor+), where the aspect comes
 //! from the current viewport. Orthographic/2D projections (`m[15] != 0`) and
 //! matrices that are not finite are passed through untouched.
+//!
+//! Some builds render the 3D scene into a full-height, centered, 4:3 viewport
+//! and leave the rest of the back buffer black. That viewport is widened to the
+//! whole back buffer, and the current projection is re-applied afterwards,
+//! because the engine installs it through a state block instead of a direct
+//! `SetTransform` call. 2D/HUD passes (orthographic projection) are skipped.
 //!
 //! The caller's matrix is never modified: an adjusted copy is handed to the
 //! real `SetTransform`. That also avoids compounding the change when the engine
@@ -38,6 +45,10 @@ const IDX_CREATE_DEVICE: usize = 16;
 const IDX_SET_TRANSFORM: usize = 44;
 /// `IDirect3DDevice9` vtable index of `GetViewport`.
 const IDX_GET_VIEWPORT: usize = 48;
+/// `IDirect3DDevice9` vtable index of `SetViewport`.
+const IDX_SET_VIEWPORT: usize = 47;
+/// `IDirect3DDevice9` vtable index of `GetTransform`.
+const IDX_GET_TRANSFORM: usize = 45;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -70,6 +81,7 @@ struct D3DMatrix {
 
 /// `D3DVIEWPORT9` (only the fields needed here matter).
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct D3DViewport {
     x: u32,
     y: u32,
@@ -92,6 +104,8 @@ type FnCreateDevice = unsafe extern "system" fn(
 type FnSetTransform =
     unsafe extern "system" fn(*mut c_void, u32, *const D3DMatrix) -> i32;
 type FnGetViewport = unsafe extern "system" fn(*mut c_void, *mut D3DViewport) -> i32;
+type FnSetViewport = unsafe extern "system" fn(*mut c_void, *const D3DViewport) -> i32;
+type FnGetTransform = unsafe extern "system" fn(*mut c_void, u32, *mut D3DMatrix) -> i32;
 
 /// The IAT slot is patched; `Direct3DCreate9` is ours from now on.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -101,6 +115,9 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 static REAL_CREATE9: AtomicUsize = AtomicUsize::new(0);
 static REAL_CREATE_DEVICE: AtomicUsize = AtomicUsize::new(0);
 static REAL_SET_TRANSFORM: AtomicUsize = AtomicUsize::new(0);
+static REAL_SET_VIEWPORT: AtomicUsize = AtomicUsize::new(0);
+/// Log the first pillarbox expansion once, so a test run can confirm it.
+static EXPAND_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Window passed to `CreateDevice`, fallback for the aspect ratio.
 static FOCUS_WINDOW: AtomicUsize = AtomicUsize::new(0);
@@ -251,9 +268,135 @@ unsafe extern "system" fn create_device(
             }
             remember_back_buffer(present);
             hook_set_transform(device);
+            hook_viewport(device);
         }
     }
     hr
+}
+
+unsafe fn hook_viewport(device: *mut c_void) {
+    let vtable = *(device as *const usize);
+    if vtable == 0 {
+        return;
+    }
+    let slot = (vtable + IDX_SET_VIEWPORT * std::mem::size_of::<usize>()) as *mut usize;
+    let page = (slot as usize) & !0xFFF;
+    let mut old = 0u32;
+    if VirtualProtect(page as *mut c_void, 0x1000, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+        return;
+    }
+    REAL_SET_VIEWPORT.store(*slot, Ordering::SeqCst);
+    *slot = set_viewport as *const () as usize;
+    VirtualProtect(page as *mut c_void, 0x1000, old, &mut old);
+    FlushInstructionCache(GetCurrentProcess(), slot as *const c_void, 4);
+}
+
+unsafe extern "system" fn set_viewport(device: *mut c_void, vp: *const D3DViewport) -> i32 {
+    let real = REAL_SET_VIEWPORT.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516;
+    }
+    let f: FnSetViewport = std::mem::transmute(real);
+    if vp.is_null() {
+        return f(device, vp);
+    }
+
+    let mut viewport = *vp;
+    let mut expanded = false;
+
+    // The engine keeps a 4:3 field of view by pillarboxing the 3D scene: it
+    // sets a full-height, centered viewport narrower than the back buffer and
+    // lets the rest of the buffer stay black. Widen that viewport to the whole
+    // back buffer so the extra horizontal space is actually used (Hor+).
+    if super::WIDESCREEN_ENABLED.load(Ordering::Relaxed) {
+        let packed = BACK_BUFFER.load(Ordering::Relaxed);
+        let bw = packed >> 16;
+        let bh = packed & 0xFFFF;
+        if bw > 0
+            && bh > 0
+            && viewport.height == bh
+            && viewport.width < bw
+            && viewport.y == 0
+            && viewport.width > 0
+        {
+            let centered = (viewport.x as i64 * 2 + viewport.width as i64 - bw as i64).abs() <= 2;
+            let vp_aspect = viewport.width as f32 / viewport.height as f32;
+            let bb_aspect = bw as f32 / bh as f32;
+            // Only the 3D scene: an orthographic projection means 2D/HUD.
+            if centered && vp_aspect < bb_aspect - 0.01 && read_projection(device, true).is_some() {
+                viewport.x = 0;
+                viewport.width = bw;
+                expanded = true;
+            }
+        }
+    }
+
+    let hr = f(device, &viewport);
+    if expanded && hr >= 0 {
+        if !EXPAND_LOGGED.swap(true, Ordering::SeqCst) {
+            let packed = BACK_BUFFER.load(Ordering::Relaxed);
+            log_line(format!(
+                "widescreen: viewport {}x{} -> {}x{} (back buffer {}x{})",
+                vp.as_ref().map(|v| v.width).unwrap_or(0),
+                vp.as_ref().map(|v| v.height).unwrap_or(0),
+                viewport.width,
+                viewport.height,
+                packed >> 16,
+                packed & 0xFFFF
+            ));
+        }
+        reapply_projection(device);
+    }
+    hr
+}
+
+/// Read `D3DTS_PROJECTION`. With `perspective_only`, returns `None` for
+/// orthographic projections (HUD/2D).
+unsafe fn read_projection(device: *mut c_void, perspective_only: bool) -> Option<D3DMatrix> {
+    let vtable = *(device as *const usize);
+    if vtable == 0 {
+        return None;
+    }
+    let raw = *((vtable + IDX_GET_TRANSFORM * std::mem::size_of::<usize>()) as *const usize);
+    if raw == 0 {
+        return None;
+    }
+    let get_transform: FnGetTransform = std::mem::transmute(raw);
+    let mut matrix = D3DMatrix { m: [0.0; 16] };
+    if get_transform(device, D3DTS_PROJECTION, &mut matrix) < 0 {
+        return None;
+    }
+    if perspective_only && matrix.m[15].abs() > 0.5 {
+        return None;
+    }
+    Some(matrix)
+}
+
+/// Re-read the current projection and apply the Hor+ width for the viewport
+/// that was just set. Used when the engine installs its state through a state
+/// block (`Apply`) instead of calling `SetTransform` directly.
+unsafe fn reapply_projection(device: *mut c_void) {
+    let Some(mut matrix) = read_projection(device, false) else {
+        return;
+    };
+    if !adjust_projection(&mut matrix, device) {
+        return;
+    }
+    let real = REAL_SET_TRANSFORM.load(Ordering::Relaxed);
+    if real != 0 {
+        let set: FnSetTransform = std::mem::transmute(real);
+        set(device, D3DTS_PROJECTION, &matrix);
+    }
+}
+
+/// Write a diagnostic line through the shared loader context.
+fn log_line(text: String) {
+    let Some(m) = super::CTX.get() else {
+        return;
+    };
+    if let Ok(mut ctx) = m.try_lock() {
+        ctx.log_line(text);
+    }
 }
 
 unsafe fn remember_back_buffer(present: *mut c_void) {
