@@ -8,10 +8,10 @@ EXPORTS
     LoadLibraryW=KERNEL32.LoadLibraryW
     GetProcAddress=KERNEL32.GetProcAddress
     GetModuleHandleW=KERNEL32.GetModuleHandleW
-    VirtualAlloc=KERNEL32.VirtualAlloc
     VirtualProtect=KERNEL32.VirtualProtect
     GetCurrentProcess=KERNEL32.GetCurrentProcess
     FlushInstructionCache=KERNEL32.FlushInstructionCache
+    VirtualAlloc=KERNEL32.VirtualAlloc
     GetModuleFileNameW=KERNEL32.GetModuleFileNameW
     CloseHandle=KERNEL32.CloseHandle
     DeleteFileW=KERNEL32.DeleteFileW

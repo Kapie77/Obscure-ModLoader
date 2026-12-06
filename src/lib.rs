@@ -43,6 +43,7 @@
 
 mod hvt;
 mod texture;
+mod widescreen;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CStr, CString};
@@ -270,6 +271,9 @@ static VIDEOS_ENABLED: AtomicBool = AtomicBool::new(true);
 /// `textures = 1` in `modloader.ini` (default). 0 disables loose-texture
 /// rebuilding.
 static TEXTURES_ENABLED: AtomicBool = AtomicBool::new(true);
+/// `widescreen = 1` in `modloader.ini` (default 0). Enables the optional Hor+
+/// projection fix (`widescreen.rs`).
+static WIDESCREEN_ENABLED: AtomicBool = AtomicBool::new(false);
 /// Last failure reason while installing the Bink hook (for `trace` logs).
 static BINK_STATUS: AtomicUsize = AtomicUsize::new(0);
 /// Set once the inline BinkOpen fallback has been attempted, so a build whose
@@ -754,6 +758,7 @@ impl Ctx {
         let mut trace = false;
         let mut videos = true;
         let mut textures = true;
+        let mut widescreen = false;
         let ini_path =
             find_child(&mods_dir, "modloader.ini").unwrap_or_else(|| mods_dir.join("modloader.ini"));
         if let Ok(text) = std::fs::read_to_string(&ini_path) {
@@ -769,6 +774,9 @@ impl Ctx {
                     "trace" => trace = !matches!(v, "0" | "false" | "no" | "off"),
                     "videos" => videos = !matches!(v, "0" | "false" | "no" | "off"),
                     "textures" => textures = !matches!(v, "0" | "false" | "no" | "off"),
+                    "widescreen" => {
+                        widescreen = !matches!(v, "0" | "false" | "no" | "off")
+                    }
                     _ => {}
                 }
             }
@@ -790,6 +798,7 @@ impl Ctx {
         };
         VIDEOS_ENABLED.store(videos, Ordering::Relaxed);
         TEXTURES_ENABLED.store(textures, Ordering::Relaxed);
+        WIDESCREEN_ENABLED.store(widescreen, Ordering::Relaxed);
 
         let mut ctx = Ctx {
             game,
@@ -826,6 +835,14 @@ impl Ctx {
         lines.push(format!("exe       : {exe_text}"));
         lines.push(format!("mods_dir  : {}", ctx.mods_dir.display()));
         lines.push(format!("enabled   : {}", ctx.enabled));
+        if game.is_final_exam() {
+            lines.push("widescreen: n/a (Final Exam)".to_string());
+        } else {
+            lines.push(format!(
+                "widescreen: {}",
+                if widescreen { "on" } else { "off" }
+            ));
+        }
         lines.push(format!(
             "mods      : {} ({} arquivos) - prioridade de cima para baixo",
             ctx.mods.len(),
@@ -2435,6 +2452,15 @@ fn ensure_init() {
     };
     let ctx_mutex = CTX.get_or_init(|| Mutex::new(Ctx::init(game)));
     FINAL_EXAM.store(game.is_final_exam(), Ordering::Relaxed);
+
+    // Optional Hor+ widescreen fix. Patch the d3d9 IAT entry during DLL load,
+    // before the game calls `Direct3DCreate9`.
+    if WIDESCREEN_ENABLED.load(Ordering::Relaxed) && !game.is_final_exam() {
+        unsafe {
+            widescreen::install();
+        }
+        widescreen::report();
+    }
 
     if HOOKED.load(Ordering::Relaxed) {
         return;

@@ -26,6 +26,7 @@ namespace ObscureModLoader
             bool install = false;
             bool uninstall = false;
             bool removeMods = false;
+            bool? widescreen = null;
             string gamePath = null;
             string resultFile = null;
             string screenshot = null;
@@ -36,6 +37,8 @@ namespace ObscureModLoader
                 if (a == "--install") install = true;
                 else if (a == "--uninstall") uninstall = true;
                 else if (a == "--remove-mods") removeMods = true;
+                else if (a == "--widescreen") widescreen = true;
+                else if (a == "--no-widescreen") widescreen = false;
                 else if (a == "--game-path" && i + 1 < args.Length) gamePath = args[++i];
                 else if (a.StartsWith("--game-path=")) gamePath = a.Substring(12);
                 else if (a == "--result" && i + 1 < args.Length) resultFile = args[++i];
@@ -45,7 +48,7 @@ namespace ObscureModLoader
             }
 
             if (install || uninstall)
-                return RunHeadless(install, gamePath, removeMods, resultFile);
+                return RunHeadless(install, gamePath, removeMods, widescreen, resultFile);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -55,7 +58,8 @@ namespace ObscureModLoader
             return 0;
         }
 
-        private static int RunHeadless(bool install, string gamePath, bool removeMods, string resultFile)
+        private static int RunHeadless(bool install, string gamePath, bool removeMods,
+            bool? widescreen, string resultFile)
         {
             StringBuilder log = new StringBuilder();
             int code = 0;
@@ -65,7 +69,7 @@ namespace ObscureModLoader
                 if (string.IsNullOrEmpty(game)) game = GameLocator.Find();
                 if (string.IsNullOrEmpty(game))
                     throw new Exception("Could not find a game folder. Use --game-path to point to it.");
-                if (install) Installer.Install(game, log);
+                if (install) Installer.Install(game, widescreen, log);
                 else Installer.Uninstall(game, removeMods, log);
             }
             catch (Exception ex)
@@ -412,7 +416,56 @@ namespace ObscureModLoader
             "log      = 1\r\n" +
             "trace    = 0\r\n" +
             "videos   = 1\r\n" +
-            "textures = 1\r\n";
+            "textures = 1\r\n" +
+            "widescreen = 0\r\n";
+
+        /// <summary>Current `widescreen` setting of an installed game.</summary>
+        public static bool GetWidescreen(string game)
+        {
+            string mods = FindDir(game, "~mods");
+            if (mods == null) return false;
+            string ini = FindFile(mods, "modloader.ini");
+            if (ini == null) return false;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(ini))
+                {
+                    string line = raw.Trim();
+                    if (line.StartsWith(";") || line.StartsWith("#")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq < 0) continue;
+                    if (!line.Substring(0, eq).Trim().Equals("widescreen", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string value = line.Substring(eq + 1).Trim();
+                    return value != "0" && value != "false" && value != "no" && value != "off";
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>Sets one key in modloader.ini, preserving the other lines.</summary>
+        public static void SetIniValue(string ini, string key, string value)
+        {
+            List<string> lines = new List<string>();
+            try { lines.AddRange(File.ReadAllLines(ini)); } catch { }
+            bool found = false;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line = lines[i];
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith(";") || trimmed.StartsWith("#")) continue;
+                int eq = line.IndexOf('=');
+                if (eq < 0) continue;
+                if (!line.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                lines[i] = key + " = " + value;
+                found = true;
+                break;
+            }
+            if (!found) lines.Add(key + " = " + value);
+            File.WriteAllLines(ini, lines.ToArray(), new UTF8Encoding(false));
+        }
 
         public static bool IsGameDir(string dir)
         {
@@ -500,13 +553,15 @@ namespace ObscureModLoader
             throw new Exception("dinput8.dll was not found next to ObscureModLoader.exe (expected in dist\\dinput8.dll).");
         }
 
-        public static void Install(string game, StringBuilder log)
+        public static void Install(string game, bool? widescreen, StringBuilder log)
         {
             game = TrimDir(game);
             if (!IsGameDir(game))
                 throw new Exception("Obscure.exe / Obscure2.exe / final_exam.exe was not found in \"" + game + "\".");
             if (IsGameRunning())
                 throw new Exception(GameLabel(game) + " is running. Close the game before installing.");
+
+            bool isFinalExam = FindFile(game, "final_exam.exe") != null;
 
             string dll = FindLoaderDll();
             string target = FindFile(game, "dinput8.dll");
@@ -543,6 +598,21 @@ namespace ObscureModLoader
                 ini = Path.Combine(mods, "modloader.ini");
                 File.WriteAllText(ini, IniText, new UTF8Encoding(false));
                 log.AppendLine("Config: " + ini);
+            }
+
+            // The checkbox only applies to Obscure 1/2. Without an explicit
+            // value (command line) keep whatever the ini already says.
+            bool wide = widescreen ?? GetWidescreen(game);
+            if (isFinalExam)
+            {
+                wide = false;
+                if (widescreen == true)
+                    log.AppendLine("Widescreen: not available for Final Exam.");
+            }
+            else
+            {
+                SetIniValue(ini, "widescreen", wide ? "1" : "0");
+                log.AppendLine("Widescreen fix: " + (wide ? "on (16:9)" : "off"));
             }
 
             log.AppendLine();
@@ -669,6 +739,7 @@ namespace ObscureModLoader
         private readonly Button btnUninstall;
         private readonly Button btnMods;
         private readonly CheckBox chkRemove;
+        private readonly CheckBox chkWide;
 
         private readonly Rectangle closeZone;
         private readonly Rectangle linkZone;
@@ -768,6 +839,15 @@ namespace ObscureModLoader
             chkRemove.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
             chkRemove.Cursor = Cursors.Hand;
 
+            chkWide = new CheckBox();
+            chkWide.Text = "Widescreen fix (16:9)";
+            chkWide.SetBounds(S(500), S(392), S(340), S(22));
+            chkWide.FlatStyle = FlatStyle.Flat;
+            chkWide.BackColor = colBg;
+            chkWide.ForeColor = colMuted;
+            chkWide.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
+            chkWide.Cursor = Cursors.Hand;
+
             Panel logPanel = new Panel();
             logPanel.SetBounds(logPanelRect.X, logPanelRect.Y, logPanelRect.Width, logPanelRect.Height);
             logPanel.BackColor = colLogBg;
@@ -789,7 +869,7 @@ namespace ObscureModLoader
             txtLog.SetBounds(S(9), S(7), S(766), S(84));
             logPanel.Controls.Add(txtLog);
 
-            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, logPanel });
+            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, chkWide, logPanel });
 
             // Vista+ hint shown inside the empty path field (ignored on XP).
             Program.SendMessage(txtPath.Handle, 0x1501, (IntPtr)1,
@@ -1119,7 +1199,20 @@ namespace ObscureModLoader
             btnMods.Enabled = hasExe;
             chkRemove.Enabled = hasExe;
 
-            UpdateBackground(GameKindOf(path));
+            string kind = GameKindOf(path);
+            bool wideAvailable = hasExe && kind != null && kind != "finalexam";
+            chkWide.Enabled = wideAvailable;
+            if (wideAvailable)
+            {
+                bool wide = Installer.GetWidescreen(path);
+                if (chkWide.Checked != wide) chkWide.Checked = wide;
+            }
+            else
+            {
+                chkWide.Checked = false;
+            }
+
+            UpdateBackground(kind);
             Invalidate();
         }
 
@@ -1144,7 +1237,7 @@ namespace ObscureModLoader
 
         private void SetBusy(bool busy)
         {
-            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove })
+            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove, chkWide })
                 c.Enabled = !busy;
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
             if (busy)
@@ -1162,6 +1255,7 @@ namespace ObscureModLoader
             if (!Installer.IsGameDir(path)) return;
 
             bool removeMods = chkRemove.Checked;
+            bool widescreen = chkWide.Checked;
             if (!install && removeMods)
             {
                 DialogResult answer = MessageBox.Show(
@@ -1181,13 +1275,13 @@ namespace ObscureModLoader
                 if (Installer.CanWrite(path))
                 {
                     StringBuilder sb = new StringBuilder();
-                    if (install) Installer.Install(path, sb);
+                    if (install) Installer.Install(path, widescreen, sb);
                     else Installer.Uninstall(path, removeMods, sb);
                     log = sb.ToString();
                 }
                 else
                 {
-                    code = RunElevated(install, path, removeMods, out log);
+                    code = RunElevated(install, path, removeMods, widescreen, out log);
                 }
             }
             catch (Exception ex)
@@ -1214,13 +1308,14 @@ namespace ObscureModLoader
             }
         }
 
-        private int RunElevated(bool install, string path, bool removeMods, out string log)
+        private int RunElevated(bool install, string path, bool removeMods, bool widescreen, out string log)
         {
             string result = Path.Combine(Path.GetTempPath(), "obscure-ml-" + Guid.NewGuid().ToString("N") + ".txt");
             StringBuilder args = new StringBuilder();
             args.Append(install ? "--install" : "--uninstall");
             args.Append(" --game-path \"").Append(path).Append("\"");
             if (!install && removeMods) args.Append(" --remove-mods");
+            if (install) args.Append(widescreen ? " --widescreen" : " --no-widescreen");
             args.Append(" --result \"").Append(result).Append("\"");
 
             ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath, args.ToString());

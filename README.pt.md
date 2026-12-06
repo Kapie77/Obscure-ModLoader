@@ -61,6 +61,8 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
 - o plano de fundo muda conforme a pasta selecionada: `default.png` quando nada
   está selecionado e depois a arte do Obscure 1, do Obscure 2 ou do Final Exam;
 - **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
+- **Widescreen fix (16:9)** liga a correção opcional de projeção Hor+ do
+  Obscure 1 e do Obscure 2 (desligada por padrão; indisponível no Final Exam);
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
 - **Open ~mods** abre a pasta de mods.
@@ -373,6 +375,36 @@ loader também remove os nomes `load\`/`cache\` dos arquivos.
 
 ---
 
+## Widescreen (16:9)
+
+Obscure 1 e Obscure 2 foram feitos em torno de uma projeção fixa, então mudar
+só a resolução nas opções do jogo estica a imagem: a cena 3D mantém o campo de
+visão original e tudo fica mais "largo". O loader pode corrigir isso
+opcionalmente com uma projeção Hor+: o campo de visão vertical é preservado e o
+horizontal cresce para preencher a tela.
+
+Fica **desligado por padrão**. Ligue pela caixa **Widescreen fix (16:9)** no
+instalador ou adicionando esta linha em `~mods\modloader.ini`:
+
+```ini
+widescreen = 1
+```
+
+Observações:
+
+- coloque o próprio jogo numa resolução 16:9 (por exemplo 1920x1080) nas opções
+  de vídeo; a correção usa o aspecto do viewport atual;
+- funciona no Obscure 1 e no Obscure 2 que importam
+  `d3d9.dll!Direct3DCreate9`; as versões da Steam são as testadas até agora.
+  O Final Exam não precisa e a caixa fica desabilitada nesse jogo;
+- só matrizes de projeção em perspectiva são alteradas. Elementos 2D/HUD e
+  vídeos pré-renderizados mantêm o layout e o aspecto originais;
+- se o hook não puder ser instalado, o jogo roda exatamente como antes e o log
+  mostra `widescreen: NOT installed ...`;
+- instalações por linha de comando aceitam `--widescreen` e `--no-widescreen`.
+
+---
+
 ## `modloader.ini`
 
 Fica em `~mods\modloader.ini` (opcional — sem ele tudo fica ligado). O mesmo
@@ -393,6 +425,9 @@ videos  = 1
 
 ; 0 desliga só as texturas soltas .png/.tga/.bmp
 textures = 1
+
+; 1 liga a correção opcional de projeção Hor+ 16:9 (só Obscure 1/2)
+widescreen = 0
 ```
 
 O log é gravado em `~mods\modloader.log` (se não for possível escrever ali, cai
@@ -645,6 +680,18 @@ A IAT reconstruída pelo StarForce na demo americana não tem tabela de nomes
 (`OriginalFirstThunk == 0`), então o loader também localiza o slot comparando
 com o endereço retornado por `GetProcAddress(binkw32.dll, "BinkOpen")`.
 
+### Hook de widescreen (Obscure, opcional)
+
+Com `widescreen = 1`, a DLL patch da entrada da IAT do módulo principal para
+`d3d9.dll!Direct3DCreate9` e depois `IDirect3D9::CreateDevice` e
+`IDirect3DDevice9::SetTransform` na vtable do objeto retornado. Toda matriz
+`D3DTS_PROJECTION` é copiada e tem a escala horizontal trocada para
+`m[5] / aspect` (Hor+); a escala vertical não muda. Projeções ortográficas
+(`m[15] != 0`), matrizes não finitas e a matriz do chamador ficam intocadas. O
+aspecto vem de `GetViewport`, com o back buffer e a janela de foco como
+alternativas. O executável do jogo nunca é modificado, e o Final Exam é
+ignorado.
+
 ### Texturas soltas (`.dic`/`.dip`)
 
 O motor abre o container pelo caminho normal (`data\texpc_pc.dic`), então não é
@@ -758,6 +805,9 @@ outro jogo não faz nada.
   redirecionadas; aberturas de escrita/leitura-escrita mantêm o caminho original.
   Os assets são carregados de forma preguiçosa, então um log completo com
   `trace = 1` só aparece depois do boot (longo) do jogo.
+- **Widescreen:** só a projeção 3D em perspectiva é corrigida. HUD, menus e
+  vídeos pré-renderizados mantêm o layout original e podem continuar em 4:3.
+  As versões da Steam são as únicas testadas até agora.
 
 ---
 
@@ -767,6 +817,7 @@ outro jogo não faz nada.
 src/lib.rs          implementação (perfis por jogo, varredura dos mods + hooks + proxy dinput8)
 src/hvt.rs          .hvt do Final Exam: parse + encode do mip 0 (BGRA/BGRX/DXT1/DXT5)
 src/texture.rs      containers .dic/.dip: parse, mip 0, PNG/TGA/BMP, LZO1X
+src/widescreen.rs   hook opcional de projeção Hor+ 16:9 (D3D9)
 Cargo.toml
 ObscureModLoader.exe  instalador gráfico do Windows (não usa .cmd)
 gui/Installer.cs      código da interface (C# WinForms)
