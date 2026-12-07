@@ -145,12 +145,12 @@ impl Game {
 
     /// Masked byte patterns of the hook target, used when the hard-coded
     /// address does not match (another build of the same game). The first
-    /// pattern is the Steam build; Obscure 1 also has a retail/GOG build
-    /// compiled without a frame pointer.
+    /// pattern is the Steam build; Obscure 1 and Obscure 2 also have retail
+    /// builds compiled without a frame pointer.
     fn signatures(self) -> &'static [&'static str] {
         match self {
             Game::Obscure1 => &[SIG_OBSCURE1, SIG_OBSCURE1_NOFP],
-            Game::Obscure2 => &[SIG_OBSCURE2],
+            Game::Obscure2 => &[SIG_OBSCURE2, SIG_OBSCURE2_NOFP],
             Game::FinalExam => &[SIG_FINAL_EXAM],
         }
     }
@@ -160,7 +160,7 @@ impl Game {
     fn prologues(self) -> &'static [&'static [u8]] {
         match self {
             Game::Obscure1 => PROLOGUES_O1,
-            Game::Obscure2 => PROLOGUES_STD,
+            Game::Obscure2 => PROLOGUES_O1,
             Game::FinalExam => PROLOGUES_FE,
         }
     }
@@ -198,7 +198,6 @@ const PROLOGUE_FINAL_EXAM: [u8; 9] = [0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x08, 0x01, 
 /// Prologue sets used by `Game::prologues` (const so the returned slices are
 /// `'static`).
 const PROLOGUES_O1: &[&[u8]] = &[&PROLOGUE, &PROLOGUE_NOFP];
-const PROLOGUES_STD: &[&[u8]] = &[&PROLOGUE];
 const PROLOGUES_FE: &[&[u8]] = &[&PROLOGUE_FINAL_EXAM];
 
 /// `CZFile::Open` in the Steam build of Obscure 1.
@@ -224,6 +223,15 @@ const SIG_OBSCURE2: &str = concat!(
     "8B F1 A1 ?? ?? ?? ?? 33 DB 3B C3 74 06 53 FF D0 83 C4 04 ",
     "8B CE E8 ?? ?? ?? ?? 8B 7D 08 3B FB 75 22 39 5D 28 75 52 ",
     "C7 46 08 D1 07 00 00"
+);
+/// `CZFile::Open` in the retail build of Obscure 2 (R.G. Mechanics, 2007
+/// re-release, no frame pointer). The path is `[esp+4]`, the mode `[esp+8]`
+/// and the function ends with `ret 0x24`, so it uses the same thunk as the
+/// other builds. Section is `.text`.
+const SIG_OBSCURE2_NOFP: &str = concat!(
+    "64 A1 00 00 00 00 6A FF 68 ?? ?? ?? ?? 50 A1 ?? ?? ?? ?? ",
+    "64 89 25 00 00 00 00 83 EC ?? 53 55 33 DB 3B C3 56 8B E9 ",
+    "74 06 53 FF D0 83 C4 04 8B CD E8 ?? ?? ?? ?? 8B 74 24"
 );
 /// File factory in Final Exam. The `push imm32` after the second `68` is the
 /// address of the temporary path buffer: `0x01363F90` in the full game and

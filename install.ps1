@@ -153,6 +153,20 @@ if ($isXp) {
 
 $mods = Join-Path $GamePath "~mods"
 New-Item -ItemType Directory -Force -Path $mods | Out-Null
+# Installs under Program Files inherit a read-only ACL: the loader's log then
+# goes to VirtualStore and adding a mod needs elevation. Grant Users write
+# access to the mods folder so the normal workflow works.
+try {
+    $acl = Get-Acl $mods
+    $users = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-32-545")
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $users, "Modify", "ContainerInherit,ObjectInherit", "None", "Allow")
+    $acl.AddAccessRule($rule)
+    Set-Acl -Path $mods -AclObject $acl
+    Write-Host "==> Users can now add mods and write the log in '$mods'." -ForegroundColor Cyan
+} catch {
+    Write-Host "==> Could not change ~mods permissions: $($_.Exception.Message)" -ForegroundColor Yellow
+}
 $ini = Join-Path $mods "modloader.ini"
 if (-not (Test-Path $ini)) {
     @"

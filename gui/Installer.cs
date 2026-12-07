@@ -8,6 +8,8 @@ using System.Drawing.Text;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -481,6 +483,64 @@ namespace ObscureModLoader
             return "Final Exam";
         }
 
+        /// <summary>Main executable of a game folder, or null.</summary>
+        public static string GameExe(string dir)
+        {
+            return FindFile(dir, "Obscure2.exe") ?? FindFile(dir, "Obscure.exe")
+                ?? FindFile(dir, "final_exam.exe");
+        }
+
+        /// <summary>
+        /// True when the executable imports Direct3D 9 (the Steam builds).
+        /// Retail/GOG Obscure 1 and the R.G. Mechanics retail builds of
+        /// Obscure 1/2 import d3d8.dll instead, and the Hor+ fix cannot hook
+        /// them.
+        /// </summary>
+        public static bool UsesD3D9(string exe)
+        {
+            if (string.IsNullOrEmpty(exe)) return false;
+            try
+            {
+                byte[] haystack = File.ReadAllBytes(exe);
+                byte[] needle = Encoding.ASCII.GetBytes("d3d9.dll");
+                for (int i = 0; i <= haystack.Length - needle.Length; i++)
+                {
+                    int j = 0;
+                    while (j < needle.Length && haystack[i + j] == needle[j]) j++;
+                    if (j == needle.Length) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// Give normal users write access to the ~mods folder. Installs under
+        /// Program Files inherit a read-only ACL, which sends the loader's log
+        /// to VirtualStore and forces the player to elevate just to drop a mod.
+        /// </summary>
+        public static void GrantModsWrite(string mods, StringBuilder log)
+        {
+            try
+            {
+                DirectoryInfo di = new DirectoryInfo(mods);
+                DirectorySecurity security = di.GetAccessControl();
+                SecurityIdentifier users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                security.AddAccessRule(new FileSystemAccessRule(
+                    users,
+                    FileSystemRights.Modify | FileSystemRights.Synchronize,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+                di.SetAccessControl(security);
+                log.AppendLine("Write access: all users can add mods and write the log.");
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("Write access: could not change ~mods permissions (" + ex.Message + ")");
+            }
+        }
+
         public static string FindFile(string dir, string name)
         {
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
@@ -591,6 +651,7 @@ namespace ObscureModLoader
                 Directory.CreateDirectory(mods);
             }
             log.AppendLine("Mods:   " + mods);
+            GrantModsWrite(mods, log);
 
             string ini = FindFile(mods, "modloader.ini");
             if (ini == null)
@@ -600,16 +661,18 @@ namespace ObscureModLoader
                 log.AppendLine("Config: " + ini);
             }
 
-            // The checkbox only applies to Obscure 1/2. Without an explicit
-            // value (command line) keep whatever the ini already says.
+            // The checkbox only applies to the Direct3D 9 builds (Steam).
+            // Retail builds import d3d8.dll and have no D3D9 hook. Without an
+            // explicit value (command line) keep whatever the ini says.
             bool wide = widescreen ?? GetWidescreen(game);
-            if (isFinalExam)
+            bool wideCapable = !isFinalExam && UsesD3D9(GameExe(game));
+            if (!wideCapable)
             {
                 wide = false;
                 if (widescreen == true)
-                    log.AppendLine("Widescreen: not available for Final Exam.");
+                    log.AppendLine("Widescreen: not available for this build (requires Direct3D 9).");
             }
-            else
+            if (!isFinalExam)
             {
                 SetIniValue(ini, "widescreen", wide ? "1" : "0");
                 log.AppendLine("Widescreen fix: " + (wide ? "on (16:9)" : "off"));
@@ -1200,7 +1263,8 @@ namespace ObscureModLoader
             chkRemove.Enabled = hasExe;
 
             string kind = GameKindOf(path);
-            bool wideAvailable = hasExe && kind != null && kind != "finalexam";
+            bool wideAvailable = hasExe && kind != null && kind != "finalexam"
+                && Installer.UsesD3D9(Installer.GameExe(path));
             chkWide.Enabled = wideAvailable;
             if (wideAvailable)
             {

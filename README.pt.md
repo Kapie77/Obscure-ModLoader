@@ -22,9 +22,11 @@ DLL serve para os três jogos e escolhe o perfil pelo nome do executável.
 | Jogo / versão                                           | PC         |
 |---------------------------------------------------------|:----------:|
 | Obscure 1 — GOG, Steam, varejo russo (CD da 1C)         | ✅         |
+| Obscure 1 — varejo (R.G. Mechanics)                     | ✅         |
 | Obscure 1 — demo americana (Dreamcatcher)               | ✅         |
 | Obscure 1 — varejo chinesa (SafeDisc)                   | ✅ só XP   |
 | Obscure 2 — Steam                                       | ✅         |
+| Obscure 2 — varejo (R.G. Mechanics)                     | ✅         |
 | Final Exam — Steam (jogo completo)                      | ✅         |
 | Final Exam — demo da Steam                              | ✅         |
 
@@ -37,8 +39,13 @@ A **demo americana do Obscure 1** (instalada pela demo da Dreamcatcher) também 
 suportada. O StarForce apenas atrasa a instalação do hook até o executável ser
 descompactado (veja [Compatibilidade](#compatibilidade)).
 
-As **versões de varejo em CD do Obscure 1 e do Obscure 2 ainda estão sendo
-testadas** e serão adicionadas à tabela quando verificadas.
+As **versões de varejo do Obscure 1 e do Obscure 2 da R.G. Mechanics** também
+são suportadas. O Obscure 1 de varejo bate com a assinatura sem frame pointer
+que já existia (`hook_target: 0x0053DF70`) e lê os mesmos arquivos `HV PackFile`.
+O Obscure 2 de varejo precisa de uma assinatura própria sem frame pointer
+(`SIG_OBSCURE2_NOFP`, `hook_target: 0x00572760`). Os dois executáveis de varejo
+importam `d3d8.dll`, então a correção opcional de widescreen, que faz hook no
+Direct3D 9, não se aplica a eles (veja [Widescreen](#widescreen-169)).
 
 A **versão de varejo chinesa do Obscure 1** (SafeDisc) é suportada **só no
 Windows XP, por enquanto**, com a DLL compatível com XP descrita em
@@ -61,17 +68,21 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
 - o plano de fundo muda conforme a pasta selecionada: `default.png` quando nada
   está selecionado e depois a arte do Obscure 1, do Obscure 2 ou do Final Exam;
 - **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
-- **Widescreen fix (16:9)** liga a correção opcional de projeção Hor+ do
-  Obscure 1 (desligada por padrão; indisponível no Final Exam; veja as
-  [observações de widescreen](#widescreen-169) para o Obscure 2);
+- **Widescreen fix (16:9)** liga a correção opcional de projeção Hor+ das
+  builds Direct3D 9 (desligada por padrão; desabilitada no Final Exam e nas
+  builds de varejo Direct3D 8; veja as
+  [observações de widescreen](#widescreen-169));
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
 - **Open ~mods** abre a pasta de mods.
 
 A interface é em inglês. O Windows pede permissão de administrador quando o jogo
 está dentro de `Program Files`; o instalador solicita isso automaticamente. O
-EXE usa o .NET Framework que já vem no Windows 10/11, então não há nada extra
-para instalar.
+instalador também dá permissão de escrita na `~mods` para usuários normais, para
+que os mods possam ser colocados na pasta e o log seja gravado ali (senão o
+Windows pode redirecioná-lo para `%LOCALAPPDATA%\VirtualStore\...`). O EXE usa o
+.NET Framework que já vem no Windows 10/11, então não há nada extra para
+instalar.
 
 > O EXE não tem assinatura digital, então o SmartScreen pode mostrar um aviso:
 > escolha **Mais informações** > **Executar assim mesmo**.
@@ -223,6 +234,12 @@ O `modloader.log` fica em `~mods/modloader.log` (dentro da pasta do jogo, que
 no Linux fica na Steam Library). O `~mods` é procurado **sem diferenciar
 maiúsculas**, então `~Mods`/`~MODS` também funcionam — e os nomes reais dos
 arquivos são preservados, o que importa em filesystems case-sensitive.
+
+No Windows, um jogo instalado em `Program Files` pode ter uma cópia virtualizada
+antiga do log em
+`%LOCALAPPDATA%\VirtualStore\Program Files (x86)\...\~mods\modloader.log`. O
+instalador dá permissão de escrita na `~mods` real, mas uma cópia existente no
+VirtualStore pode sobrescrevê-la; apague essa cópia se o log parecer antigo.
 
 > Se o jogo não abrir com a DLL, verifique se o `dxwrapper` está com
 > `EnableDinput8Wrapper = 0` no `dxwrapper.ini` (o Obscure 2 já vem assim) e se
@@ -382,10 +399,10 @@ O Obscure 1 foi feito em torno de uma projeção fixa, então mudar só a
 resolução nas opções do jogo estica a imagem: a cena 3D mantém o campo de visão
 original e tudo fica mais "largo". O loader pode corrigir isso opcionalmente
 com uma projeção Hor+: o campo de visão vertical é preservado e o horizontal
-cresce para preencher a tela. **O Obscure 2 ainda não é suportado** — o motor
-dele mantém o mundo 3D numa área 4:3 fixa mesmo com o viewport e a projeção
-corrigidos, então a imagem continua com barras laterais (veja a observação
-abaixo).
+cresce para preencher a tela. **O Obscure 2 ainda não é suportado** — os motores
+dele (Steam e varejo) mantêm o mundo 3D numa área 4:3 fixa mesmo com o viewport
+e a projeção corrigidos, então a imagem continua com barras laterais (veja a
+observação abaixo).
 
 Fica **desligado por padrão**. Ligue pela caixa **Widescreen fix (16:9)** no
 instalador ou adicionando esta linha em `~mods\modloader.ini`:
@@ -398,13 +415,16 @@ Observações:
 
 - coloque o próprio jogo numa resolução 16:9 (por exemplo 1920x1080) nas opções
   de vídeo; a correção usa o aspecto do viewport atual;
-- funciona no Obscure 1 da Steam (única versão testada até agora); é preciso que
-  o jogo importe `d3d9.dll!Direct3DCreate9`. O Final Exam não precisa e a caixa
-  fica desabilitada nesse jogo;
-- **Obscure 2:** os hooks são instalados e o log mostra o viewport e a projeção
-  mais largos, mas o motor continua desenhando o mundo dentro da área 4:3
-  original, então o resultado é visualmente igual ao widescreen desligado. Não
-  espere uma imagem widescreen no Obscure 2 por enquanto;
+- funciona nas builds que importam `d3d9.dll!Direct3DCreate9`; o Obscure 1 da
+  Steam é a única build em que o viewport alargado está confirmado. As builds de
+  varejo do Obscure 1 e do Obscure 2 da R.G. Mechanics importam `d3d8.dll`, então
+  não podem usar a correção e o instalador desabilita a caixa. O Final Exam
+  também não precisa e a caixa fica desabilitada;
+- **Obscure 2 (Steam e varejo):** na Steam os hooks são instalados e o log mostra
+  o viewport e a projeção mais largos, mas o motor continua desenhando o mundo
+  dentro da área 4:3 original, então o resultado é visualmente igual ao
+  widescreen desligado. Não espere uma imagem widescreen no Obscure 2 por
+  enquanto;
 - desligar a opção restaura a renderização original exatamente;
 - só matrizes de projeção em perspectiva são alteradas. Elementos 2D/HUD e
   vídeos pré-renderizados mantêm o layout e o aspecto originais;
@@ -608,13 +628,18 @@ Depois ele:
 
    | Jogo       | Executável       | Endereço do hook | Prólogo copiado                        |
    |------------|------------------|:----------------:|----------------------------------------|
-   | Obscure 1  | `Obscure.exe`    | `0x00570410`     | `55 8B EC 6A FF` (5 bytes, Steam) ou `64 A1 00 00 00 00 6A FF` (8 bytes, varejo russo/GOG) |
-   | Obscure 2  | `Obscure2.exe`   | `0x005935E0`     | `55 8B EC 6A FF` (5 bytes)             |
+   | Obscure 1  | `Obscure.exe`    | `0x00570410` (varejo: `0x0053DF70`) | `55 8B EC 6A FF` (5 bytes, Steam) ou `64 A1 00 00 00 00 6A FF` (8 bytes, varejo/GOG) |
+   | Obscure 2  | `Obscure2.exe`   | `0x005935E0` (varejo: `0x00572760`) | `55 8B EC 6A FF` (5 bytes, Steam) ou `64 A1 00 00 00 00 6A FF` (8 bytes, varejo) |
    | Final Exam | `final_exam.exe` | `0x00C505F0` (demo: `0x00C4F0D0`) | `55 8B EC 81 EC 08 01 00 00` (9 bytes) |
 
    A versão de varejo russo (1C)/GOG do Obscure 1 foi compilada sem frame pointer e
    coloca o código na seção `.sforce`/`.sforce3`; o loader valida os dois
    prólogos e procura a própria assinatura nessa seção.
+
+   A **versão de varejo do Obscure 2 da R.G. Mechanics** também foi compilada
+   sem frame pointer. Ela usa `SIG_OBSCURE2_NOFP` e resolve para `0x00572760`;
+   a `.text` não é empacotada, então a primeira tentativa de instalação já
+   funciona.
 
    A **demo americana** é empacotada com StarForce: o código só bate com
    `SIG_OBSCURE1_NOFP` depois que o packer descompacta o executável, o que
@@ -754,10 +779,12 @@ continuam iguais. O `src/hvt.rs` implementa o parser e o encoder DXT1/DXT5.
 ### Compatibilidade
 
 O hook valida o prólogo do jogo (`55 8B EC 6A FF` nas versões Steam,
-`64 A1 00 00 00 00 6A FF` no Obscure 1 de varejo russo/GOG e
-`55 8B EC 81 EC 08 01 00 00` no Final Exam) antes de patch. Se o Steam atualizar
-um executável e o endereço mudar, o loader tenta primeiro a assinatura daquele
-jogo (o Obscure 1 tem uma para a versão Steam e outra para a de varejo russo/GOG). Se nenhuma funcionar, o log mostra:
+`64 A1 00 00 00 00 6A FF` nas versões de varejo/GOG/R.G. Mechanics do
+Obscure 1/2 e `55 8B EC 81 EC 08 01 00 00` no Final Exam) antes de patch. Se o
+Steam atualizar um executável e o endereço mudar, o loader tenta primeiro a
+assinatura daquele jogo (o Obscure 1 tem uma para a versão Steam e outra para a
+de varejo/GOG; o Obscure 2 tem uma para a Steam e outra para a de varejo da
+R.G. Mechanics). Se nenhuma funcionar, o log mostra:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
@@ -824,7 +851,8 @@ outro jogo não faz nada.
 - **Widescreen:** só a projeção 3D em perspectiva é corrigida. HUD, menus e
   vídeos pré-renderizados mantêm o layout original e podem continuar em 4:3.
   O Obscure 1 (Steam) é a única versão em que o viewport alargado está
-  confirmado; veja a seção de widescreen para o Obscure 2.
+  confirmado; as versões de varejo Direct3D 8 não podem usar a correção. Veja a
+  seção de widescreen para o Obscure 2.
 
 ---
 

@@ -23,9 +23,11 @@ works for all three games and picks the right profile from the executable name.
 | Game / release                                | PC         |
 |-----------------------------------------------|:----------:|
 | Obscure 1 - GOG, Steam, Russian retail (1C CD) | ✅         |
+| Obscure 1 - retail (R.G. Mechanics)           | ✅         |
 | Obscure 1 - US demo (Dreamcatcher)            | ✅         |
 | Obscure 1 - Chinese retail (SafeDisc)         | ✅ XP only |
 | Obscure 2 - Steam                             | ✅         |
+| Obscure 2 - retail (R.G. Mechanics)           | ✅         |
 | Final Exam - Steam (full game)                | ✅         |
 | Final Exam - Steam demo                       | ✅         |
 
@@ -38,8 +40,13 @@ The **US demo of Obscure 1** (installed by the Dreamcatcher demo) is also
 supported. StarForce only delays the hook until the executable is unpacked (see
 [Compatibility](#compatibility)).
 
-The **original retail CD releases of Obscure 1 and Obscure 2 are still being
-tested** and will be added to this table once verified.
+The **R.G. Mechanics retail builds of Obscure 1 and Obscure 2** are also
+supported. Obscure 1 retail matches the existing no-frame-pointer signature
+(`hook_target: 0x0053DF70`) and reads the same `HV PackFile` archives. Obscure 2
+retail needs its own no-frame-pointer signature (`SIG_OBSCURE2_NOFP`,
+`hook_target: 0x00572760`). Both retail executables import `d3d8.dll`, so the
+optional widescreen fix, which hooks Direct3D 9, does not apply to them (see
+[Widescreen](#widescreen-169)).
 
 The **Chinese retail release of Obscure 1** (SafeDisc) is supported **on
 Windows XP only, for now**, with the separate XP-compatible DLL described in
@@ -63,17 +70,19 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
 - the background changes with the selected folder: `default.png` while nothing
   is selected, then the artwork of Obscure 1, Obscure 2 or Final Exam;
 - **INSTALL** copies `dinput8.dll` and creates `~mods`;
-- **Widescreen fix (16:9)** enables the optional Hor+ projection fix for
-  Obscure 1 (off by default; not available for Final Exam; see the
-  [widescreen notes](#widescreen-169) for Obscure 2);
+- **Widescreen fix (16:9)** enables the optional Hor+ projection fix for the
+  Direct3D 9 builds (off by default; disabled for Final Exam and for the
+  Direct3D 8 retail builds; see the [widescreen notes](#widescreen-169));
 - **Uninstall** removes the DLL and keeps `~mods` (tick the checkbox to delete
   the mods too);
 - **Open ~mods** opens the mods folder.
 
 Windows asks for administrator permission when the game is inside
-`Program Files`; the installer requests it automatically. The EXE uses the
-.NET Framework that already ships with Windows 10/11, so there is nothing else
-to install.
+`Program Files`; the installer requests it automatically. The installer also
+gives normal users write access to `~mods`, so mods can be dropped in and the
+log is written there (otherwise Windows may redirect it to
+`%LOCALAPPDATA%\VirtualStore\...`). The EXE uses the .NET Framework that already
+ships with Windows 10/11, so there is nothing else to install.
 
 > The EXE is not code-signed, so SmartScreen may show a warning: choose
 > **More info** > **Run anyway**.
@@ -224,6 +233,12 @@ To uninstall:
 which on Linux lives in the Steam Library). `~mods` is looked up
 **case-insensitively**, so `~Mods`/`~MODS` also work — and the real file names are
 preserved, which matters on case-sensitive filesystems.
+
+On Windows, a game installed under `Program Files` may have an old virtualized
+copy of the log at
+`%LOCALAPPDATA%\VirtualStore\Program Files (x86)\...\~mods\modloader.log`. The
+installer grants write access to the real `~mods`, but an existing VirtualStore
+copy can shadow it; delete that copy if the log looks stale.
 
 > If the game does not start with the DLL, check that `dxwrapper` has
 > `EnableDinput8Wrapper = 0` in `dxwrapper.ini` (Obscure 2 already ships that way)
@@ -382,9 +397,9 @@ Obscure 1 was built around a fixed projection, so only changing the resolution
 in the game options stretches the image: the 3D scene keeps the original field
 of view and everything looks wider. The loader can optionally fix this with a
 Hor+ projection: the vertical field of view is preserved and the horizontal one
-grows to fill the screen. **Obscure 2 is not supported yet** — its engine keeps
-the 3D world in a fixed 4:3 area even when the viewport and projection are
-corrected, so the image stays pillarboxed (see the note below).
+grows to fill the screen. **Obscure 2 is not supported yet** — its Steam and
+retail engines keep the 3D world in a fixed 4:3 area even when the viewport and
+projection are corrected, so the image stays pillarboxed (see the note below).
 
 This is **off by default**. Enable it with the **Widescreen fix (16:9)**
 checkbox in the installer, or by adding this line to `~mods\modloader.ini`:
@@ -397,13 +412,15 @@ Notes:
 
 - set the game itself to a 16:9 resolution (for example 1920x1080) in its video
   options; the fix uses the aspect of the current viewport;
-- works on the Obscure 1 Steam release (the only build tested so far); it needs
-  the game to import `d3d9.dll!Direct3DCreate9`. Final Exam does not need it and
-  the checkbox is disabled for that game;
-- **Obscure 2:** the hooks install and the log reports the wider viewport and
-  projection, but the engine still draws the world inside its original 4:3
-  area, so the result is visually identical to widescreen off. Do not expect a
-  widescreen image on Obscure 2 yet;
+- works on builds that import `d3d9.dll!Direct3DCreate9`; the Obscure 1 Steam
+  release is the only build where the expanded viewport is confirmed. The
+  R.G. Mechanics retail builds of Obscure 1 and Obscure 2 import `d3d8.dll`, so
+  they cannot use this fix and the installer disables the checkbox. Final Exam
+  does not need it and the checkbox is disabled there too;
+- **Obscure 2 (Steam and retail):** the Steam hooks install and the log reports
+  the wider viewport and projection, but the engine still draws the world inside
+  its original 4:3 area, so the result is visually identical to widescreen off.
+  Do not expect a widescreen image on Obscure 2 yet;
 - turning the option off restores the original rendering exactly;
 - only perspective projection matrices are changed. 2D/HUD elements and
   pre-rendered videos keep their original layout and aspect;
@@ -605,13 +622,17 @@ Then it:
 
    | Game       | Executable      | Hook target   | Stolen prologue               |
    |------------|-----------------|:-------------:|-------------------------------|
-   | Obscure 1  | `Obscure.exe`   | `0x00570410`  | `55 8B EC 6A FF` (5 bytes, Steam) or `64 A1 00 00 00 00 6A FF` (8 bytes, Russian retail/GOG) |
-   | Obscure 2  | `Obscure2.exe`  | `0x005935E0`  | `55 8B EC 6A FF` (5 bytes)    |
+   | Obscure 1  | `Obscure.exe`   | `0x00570410` (retail: `0x0053DF70`) | `55 8B EC 6A FF` (5 bytes, Steam) or `64 A1 00 00 00 00 6A FF` (8 bytes, retail/GOG) |
+   | Obscure 2  | `Obscure2.exe`  | `0x005935E0` (retail: `0x00572760`) | `55 8B EC 6A FF` (5 bytes, Steam) or `64 A1 00 00 00 00 6A FF` (8 bytes, retail) |
    | Final Exam | `final_exam.exe`| `0x00C505F0` (demo: `0x00C4F0D0`) | `55 8B EC 81 EC 08 01 00 00` (9 bytes) |
 
    The Russian retail (1C)/GOG build of Obscure 1 was compiled without a frame
    pointer and puts the code in a `.sforce`/`.sforce3` section; the loader
    validates both prologues and scans the section for its own signature.
+
+   The **R.G. Mechanics retail build of Obscure 2** was also compiled without a
+   frame pointer. It uses `SIG_OBSCURE2_NOFP` and resolves to `0x00572760`; its
+   `.text` is not packed, so the first install attempt already succeeds.
 
    The **US demo** is StarForce-packed: the code only matches
    `SIG_OBSCURE1_NOFP` after the packer unpacks it, which happens after
@@ -749,10 +770,12 @@ implements both the parser and the DXT1/DXT5 encoder.
 ### Compatibility
 
 The hook validates the game's prologue (`55 8B EC 6A FF` for the Steam builds,
-`64 A1 00 00 00 00 6A FF` for the Russian retail/GOG Obscure 1, and
-`55 8B EC 81 EC 08 01 00 00` for Final Exam) before patching. If Steam updates
-an executable and the address changes, the loader tries the per-game signature
-first (Obscure 1 has one for the Steam build and one for the Russian retail/GOG build). If neither works, the log shows:
+`64 A1 00 00 00 00 6A FF` for the retail/GOG/R.G. Mechanics builds of
+Obscure 1/2, and `55 8B EC 81 EC 08 01 00 00` for Final Exam) before patching.
+If Steam updates an executable and the address changes, the loader tries the
+per-game signatures first (Obscure 1 has one for the Steam build and one for the
+retail/GOG build; Obscure 2 has one for Steam and one for the R.G. Mechanics
+retail build). If neither works, the log shows:
 
 ```
 hook      : FAILED (prologue mismatch or alloc failure)
@@ -816,7 +839,8 @@ another game does nothing.
 - **Widescreen:** only the 3D perspective projection is corrected. The HUD,
   menus and pre-rendered videos keep their original layout and may still look
   4:3. Obscure 1 (Steam) is the only build where the expanded viewport is
-  confirmed working; see the widescreen section for Obscure 2.
+  confirmed working; the Direct3D 8 retail builds cannot use the fix. See the
+  widescreen section for Obscure 2.
 
 ---
 
