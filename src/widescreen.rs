@@ -23,6 +23,14 @@
 //! because the engine installs it through a state block instead of a direct
 //! `SetTransform` call. 2D/HUD passes (orthographic projection) are skipped.
 //!
+//! Obscure 1 goes one step further: the engine derives the viewport *and* the
+//! screen coordinates of the HUD, the darkness overlay and the fade after a room
+//! change from the same 4:3 frame rectangle. Widening only the viewport leaves
+//! those 2D layers in the middle of the screen - the dark square that appears
+//! after going through a door. `patch_frame_rect` therefore edits the engine's
+//! own rectangle computation (`w = min(screenW, height*4/3)` -> `w = screenW`),
+//! so the whole frame, 2D included, is laid out for the real screen width.
+//!
 //! The caller's matrix is never modified: an adjusted copy is handed to the
 //! real `SetTransform`. That also avoids compounding the change when the engine
 //! reuses its own camera matrices every frame.
@@ -130,6 +138,95 @@ static ADJUSTED: AtomicUsize = AtomicUsize::new(0);
 static LAST_ASPECT: AtomicU32 = AtomicU32::new(0);
 static INSTALL_LOGGED: AtomicBool = AtomicBool::new(false);
 static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Obscure 1 builds its frame rectangle (`left, top, right, bottom`) as
+/// `w = min(screenW, height*4/3)`, `x = (screenW - w)/2`, and uses that
+/// rectangle both for the D3D viewport and for the screen-space layout of the
+/// HUD, the darkness overlay and the room-change fade. This is the Steam build's
+/// code (`0x5AB493` onward in the preferred image layout):
+///
+/// ```text
+/// 8D 14 9D 00 00 00 00   lea   edx, [ebx*4]      ; height * 4
+/// B8 AB AA AA AA         mov   eax, 0xAAAAAAAB
+/// F7 E2                  mul   edx               ; / 3
+/// D1 EA                  shr   edx, 1            ; height * 4 / 3
+/// 3B D1                  cmp   edx, ecx          ; min(..., screenW)
+/// 76 02                  jbe   +2
+/// 8B D1                  mov   edx, ecx
+/// 2B CA                  sub   ecx, edx          ; (screenW - w) / 2
+/// D1 E9                  shr   ecx, 1
+/// ```
+///
+/// The `cmp`/`jbe`/`mov` trio is replaced by `mov edx, ecx` + four `nop`s, so
+/// the rectangle is always the full screen width and the 2D layer lines up with
+/// the widened 3D viewport.
+const FRAME_RECT_SIG: &str = concat!(
+    "8D 14 9D 00 00 00 00 ",
+    "B8 AB AA AA AA ",
+    "F7 E2 ",
+    "D1 EA ",
+    "3B D1 76 02 8B D1"
+);
+
+/// Offset of the `cmp edx, ecx` instruction inside the signature above.
+const FRAME_RECT_CLAMP_OFFSET: usize = 16;
+/// `cmp`/`jbe`/`mov` (6 bytes) -> `mov edx, ecx` + `nop` * 4.
+const FRAME_RECT_PATCH: [u8; 6] = [0x8B, 0xD1, 0x90, 0x90, 0x90, 0x90];
+const FRAME_RECT_ORIGINAL: [u8; 6] = [0x3B, 0xD1, 0x76, 0x02, 0x8B, 0xD1];
+
+static RECT_PATCH: AtomicUsize = AtomicUsize::new(0);
+static RECT_PATCH_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Widen the engine's own 4:3 frame rectangle to the whole screen (Obscure 1).
+/// Returns `true` when the patch is in place. The build is identified by the
+/// byte pattern, so an unrecognised executable is left untouched and only the
+/// 3D viewport hook from `install` applies.
+pub unsafe fn patch_frame_rect() -> bool {
+    if RECT_PATCH.load(Ordering::Acquire) != 0 {
+        return true;
+    }
+    let base = GetModuleHandleW(std::ptr::null()) as usize;
+    if base == 0 {
+        return rect_patch_failed();
+    }
+    let Some(found) = super::scan_signature(base, FRAME_RECT_SIG) else {
+        return rect_patch_failed();
+    };
+    let target = found + FRAME_RECT_CLAMP_OFFSET;
+    let src = target as *const u8;
+    if std::slice::from_raw_parts(src, FRAME_RECT_ORIGINAL.len()) != FRAME_RECT_ORIGINAL {
+        return rect_patch_failed();
+    }
+    let mut old = 0u32;
+    if VirtualProtect(
+        src as *mut c_void,
+        FRAME_RECT_PATCH.len(),
+        PAGE_EXECUTE_READWRITE,
+        &mut old,
+    ) == 0
+    {
+        return rect_patch_failed();
+    }
+    std::ptr::copy_nonoverlapping(FRAME_RECT_PATCH.as_ptr(), target as *mut u8, FRAME_RECT_PATCH.len());
+    VirtualProtect(src as *mut c_void, FRAME_RECT_PATCH.len(), old, &mut old);
+    FlushInstructionCache(GetCurrentProcess(), src as *const c_void, FRAME_RECT_PATCH.len());
+    RECT_PATCH.store(target, Ordering::Release);
+    log_line(format!(
+        "widescreen: frame rectangle widened to the screen (engine patch at 0x{target:08X})"
+    ));
+    true
+}
+
+/// Log why the frame rectangle could not be widened, once.
+fn rect_patch_failed() -> bool {
+    if !RECT_PATCH_FAILED.swap(true, Ordering::SeqCst) {
+        log_line(
+            "widescreen: 2D layer stays 4:3 (frame-rect patch not applied: unknown build)"
+                .to_string(),
+        );
+    }
+    false
+}
 
 /// Install the `Direct3DCreate9` IAT hook. Safe to call repeatedly: returns
 /// `false` while d3d9 (or the IAT) is not ready, and never panics.
