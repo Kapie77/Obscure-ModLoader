@@ -25,10 +25,10 @@
 
 .EXAMPLE
     .\tools\make_release.ps1
-    .\tools\make_release.ps1 -Version 1.4.0 -OutDir C:\Users\User\Downloads
+    .\tools\make_release.ps1 -Version 1.4.1 -OutDir C:\Users\User\Downloads
 #>
 param(
-    [string]$Version = "1.4.0",
+    [string]$Version = "1.4.1",
     [string]$OutDir = (Split-Path -Parent $PSScriptRoot)
 )
 
