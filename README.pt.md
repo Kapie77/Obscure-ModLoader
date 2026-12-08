@@ -44,8 +44,9 @@ são suportadas. O Obscure 1 de varejo bate com a assinatura sem frame pointer
 que já existia (`hook_target: 0x0053DF70`) e lê os mesmos arquivos `HV PackFile`.
 O Obscure 2 de varejo precisa de uma assinatura própria sem frame pointer
 (`SIG_OBSCURE2_NOFP`, `hook_target: 0x00572760`). Os dois executáveis de varejo
-importam `d3d8.dll`, então a correção opcional de widescreen (patch nativo do
-motor ou hook no Direct3D 9) não se aplica a eles (veja
+importam `d3d8.dll`: a correção opcional de widescreen tem um conjunto de
+patches nativos próprio para o Obscure 1 de varejo, enquanto o Obscure 2 de
+varejo ainda não tem suporte a widescreen (veja
 [Widescreen](#widescreen-169)).
 
 A **versão de varejo chinesa do Obscure 1** (SafeDisc) é suportada **só no
@@ -69,9 +70,9 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
 - o plano de fundo muda conforme a pasta selecionada: `default.png` quando nada
   está selecionado e depois a arte do Obscure 1, do Obscure 2 ou do Final Exam;
 - **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
-- **Widescreen fix (16:9)** liga a correção opcional de projeção Hor+ das
-  builds Direct3D 9 (desligada por padrão; desabilitada no Final Exam e nas
-  builds de varejo Direct3D 8; veja as
+- **Widescreen fix (16:9)** liga a correção opcional de projeção Hor+ do
+  Obscure 1, Steam e varejo R.G. Mechanics (desligada por padrão; desabilitada
+  no Final Exam e na build de varejo Direct3D 8 do Obscure 2; veja as
   [observações de widescreen](#widescreen-169));
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
@@ -402,15 +403,16 @@ original e tudo fica mais "largo". O loader pode corrigir isso opcionalmente
 com uma câmera Hor+: o campo de visão vertical é preservado e o horizontal
 cresce para preencher a tela.
 
-Na build da Steam do Obscure 1 o loader aplica a correção nativa do motor (o
-conjunto de patches do fix da comunidade do Killer-M): o quadro 3D interno é
-liberado para o back buffer, o FOV vertical é travado na referência 4:3, o FOV
-horizontal é recalculado a partir do aspecto real e os vídeos pré-renderizados
-continuam em 4:3. Como o FOV horizontal também alimenta o frustum de culling do
-motor, os objetos das faixas laterais deixam de ser descartados — cadeiras,
-mesas e portas permanecem visíveis em vez de aparecerem só quando o jogador se
-aproxima. O HUD, os marcadores de itens do cenário e a camada de escuridão
-mantêm o tamanho e a posição normais.
+No Obscure 1 o loader aplica a correção nativa do motor (o conjunto de patches
+do fix da comunidade do Killer-M). Na build da Steam o quadro 3D interno é
+liberado para o back buffer; na build de varejo da R.G. Mechanics o quadro já é
+desenhado em largura total. Nas duas o FOV vertical é travado na referência
+4:3, o FOV horizontal é recalculado a partir do aspecto real e os vídeos
+pré-renderizados continuam em 4:3. Como o FOV horizontal também alimenta o
+frustum de culling do motor, os objetos das faixas laterais deixam de ser
+descartados — cadeiras, mesas e portas permanecem visíveis em vez de aparecerem
+só quando o jogador se aproxima. O HUD, os marcadores de itens do cenário e a
+camada de escuridão mantêm o tamanho e a posição normais.
 **O Obscure 2 ainda não é suportado** — os motores dele (Steam e varejo)
 mantêm o mundo 3D numa área 4:3 fixa mesmo com o viewport e a projeção
 corrigidos, então a imagem continua com barras laterais (veja a observação
@@ -427,12 +429,13 @@ Observações:
 
 - coloque o próprio jogo numa resolução 16:9 (por exemplo 1920x1080) nas opções
   de vídeo; a correção usa o aspecto do viewport atual;
-- na build da Steam do Obscure 1 a correção faz patches na memória do executável
-  (nenhum arquivo é alterado); se esses endereços não baterem com a build em
-  execução, o loader cai no hook genérico de projeção do Direct3D 9. As builds de
-  varejo do Obscure 1 e do Obscure 2 da R.G. Mechanics importam `d3d8.dll`, então
-  não podem usar nenhum dos dois caminhos e o instalador desabilita a caixa. O
-  Final Exam também não precisa e a caixa fica desabilitada;
+- no Obscure 1 a correção faz patches na memória do executável (nenhum arquivo é
+  alterado). As builds da Steam e de varejo da R.G. Mechanics têm cada uma sua
+  assinatura de bytes verificada. Se nenhum perfil bater, a build da Steam cai no
+  hook genérico de projeção do Direct3D 9; a build de varejo é Direct3D 8 e fica
+  intacta. A build de varejo do Obscure 2 não pode usar nenhum dos dois caminhos
+  e o instalador desabilita a caixa. O Final Exam também não precisa e a caixa
+  fica desabilitada;
 - **Obscure 2 (Steam e varejo):** na Steam os hooks são instalados e o log mostra
   o viewport e a projeção mais largos, mas o motor continua desenhando o mundo
   dentro da área 4:3 original, então o resultado é visualmente igual ao
@@ -734,14 +737,18 @@ com o endereço retornado por `GetProcAddress(binkw32.dll, "BinkOpen")`.
 
 ### Correção de widescreen (Obscure, opcional)
 
-Com `widescreen = 1`, o loader primeiro tenta a correção nativa do motor para a
-build da Steam do Obscure 1. Ele confere os bytes originais e então grava quatro
-patches pequenos na memória: libera o quadro 3D interno para o back buffer,
-trava o FOV vertical em 4/3, recalcula o FOV horizontal a partir do aspecto real
-(esse valor também alimenta o frustum de culling) e mantém os FMVs em 4:3. Nada
-é gravado em disco; os patches só existem no processo em execução. Se algum byte
-não bater, o patch nativo é ignorado e o hook genérico do Direct3D 9 é instalado
-no lugar.
+Com `widescreen = 1`, o loader primeiro tenta a correção nativa do motor para o
+Obscure 1. As builds da Steam e de varejo da R.G. Mechanics são reconhecidas,
+cada uma com seu perfil verificado byte a byte; só depois de bater tudo os
+patches são gravados na memória. A Steam usa quatro patches: libera o quadro 3D
+interno para o back buffer, trava o FOV vertical em 4/3, recalcula o FOV
+horizontal a partir do aspecto real (esse valor também alimenta o frustum de
+culling) e mantém os FMVs em 4:3. A de varejo usa três: a constante 4/3 é
+gravada no padding e carregada em vez de recalculada, mais os saltos de FOV
+horizontal e FMV para duas caves adjacentes. Nada é gravado em disco; os
+patches só existem no processo em execução. Se nenhum perfil bater, o patch
+nativo é ignorado e o hook genérico do Direct3D 9 é instalado no lugar (a build
+de varejo é Direct3D 8 e fica intacta).
 
 O hook patcheia a entrada da IAT do módulo principal para
 `d3d9.dll!Direct3DCreate9` e depois `IDirect3D9::CreateDevice` e
@@ -880,14 +887,14 @@ outro jogo não faz nada.
   redirecionadas; aberturas de escrita/leitura-escrita mantêm o caminho original.
   Os assets são carregados de forma preguiçosa, então um log completo com
   `trace = 1` só aparece depois do boot (longo) do jogo.
-- **Widescreen:** a correção nativa do motor é aplicada na build da Steam do
-  Obscure 1 (aspecto liberado, VFOV 4:3, HFOV largo que também corrige o
-  culling), dando uma imagem realmente de largura total enquanto o HUD, os
-  ícones de itens e os marcadores de itens do cenário mantêm o tamanho normal e
-  não são cortados. Vídeos pré-renderizados ficam em 4:3. Outras builds
-  Direct3D 9 caem no hook de projeção/viewport; as versões de varejo Direct3D 8
-  não podem usar a correção, e o Obscure 2 mantém o mundo em 4:3 (veja a seção
-  de widescreen).
+- **Widescreen:** a correção nativa do motor é aplicada nas builds da Steam e
+  de varejo R.G. Mechanics do Obscure 1 (VFOV 4:3, HFOV largo que também corrige
+  o culling; na Steam o quadro interno também é liberado), dando uma imagem
+  realmente de largura total enquanto o HUD, os ícones de itens e os marcadores
+  de itens do cenário mantêm o tamanho normal e não são cortados. Vídeos
+  pré-renderizados ficam em 4:3. Outras builds Direct3D 9 caem no hook de
+  projeção/viewport; a build de varejo Direct3D 8 do Obscure 2 não pode usar a
+  correção, e o Obscure 2 mantém o mundo em 4:3 (veja a seção de widescreen).
 
 ---
 

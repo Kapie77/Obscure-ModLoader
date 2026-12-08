@@ -26,13 +26,15 @@
 //! The D3D hook only widens what the GPU draws. The engine keeps culling the
 //! world against its own 4:3 field of view, so props that only become visible
 //! in the extra side bands are dropped until the player walks them into the old
-//! view. That is why Obscure 1 (Steam / Direct3D 9) gets a different treatment
-//! in [`apply_engine_fix`]: the engine itself is patched to render a real Hor+
-//! camera (unlock the internal frame to the back buffer, pin the vertical FOV
-//! to the 4:3 reference, and recompute the horizontal FOV from the real wide
-//! aspect). The horizontal FOV also feeds the culling frustum, so the side
-//! bands are no longer culled. When that patch set is applied the generic D3D
-//! hook is skipped; otherwise (other builds/games) the hook is the fallback.
+//! view. That is why Obscure 1 gets a different treatment in
+//! [`apply_engine_fix`]: the engine itself is patched to render a real Hor+
+//! camera (pin the vertical FOV to the 4:3 reference and recompute the
+//! horizontal FOV from the real wide aspect; the Steam build also unlocks its
+//! internal frame to the back buffer). The horizontal FOV also feeds the
+//! culling frustum, so the side bands are no longer culled. When a known patch
+//! set matches, the generic D3D hook is skipped; otherwise the hook is the
+//! fallback (Direct3D 9 only, so the Direct3D 8 retail build needs the engine
+//! patch).
 //!
 //! The caller's matrix is never modified: an adjusted copy is handed to the
 //! real `SetTransform`. That also avoids compounding the change when the engine
@@ -143,7 +145,7 @@ static INSTALL_LOGGED: AtomicBool = AtomicBool::new(false);
 static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------
-// Obscure 1 (Steam / Direct3D 9): engine-native Hor+ fix
+// Obscure 1 (Steam Direct3D 9 / retail Direct3D 8): engine-native Hor+ fix
 // ---------------------------------------------------------------------------
 //
 // Reproduces the community fix by Killer-M (same patch set shipped on
@@ -152,17 +154,17 @@ static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 // camera uses the real wide aspect:
 //
 // 1. unlock the internal frame rectangle so the 3D frame is the full back
-//    buffer instead of a centered 4:3 one;
+//    buffer instead of a centered 4:3 one (Steam build);
 // 2. pin the vertical FOV to the 4:3 reference (Hor+);
 // 3. recompute the horizontal FOV from the real aspect - this value also feeds
 //    the culling frustum, so props in the side bands are no longer culled;
 // 4. keep FMVs at 4:3 so prerendered video is not stretched.
 //
-// The addresses below are the installed VAs of the Steam build (image base
-// `0x400000`). Everything is verified against the original bytes before any
-// write, so an unknown/relocated build simply falls back to the D3D hook.
+// Two builds are recognised. Each profile is checked byte-for-byte before
+// anything is written, so an unknown/relocated build simply falls back to the
+// Direct3D 9 hook (or stays untouched, for the D3D8 retail build).
 
-/// Preferred image base of the Steam build.
+/// Preferred image base shared by both supported builds.
 const IMAGE_BASE: usize = 0x0040_0000;
 
 /// A short in-place code patch: `original` must still be present (or
@@ -173,11 +175,23 @@ struct CodePatch {
     patched: &'static [u8],
 }
 
-/// `[Unlock aspect ratio]` - turn the `je` that selects the 4:3 frame branch
-/// into an unconditional jump to the full-screen branch.
-/// `[Lock VFOV to 4/3 aspect]` - replace `fild/fidiv/fstp` with a constant 4/3.
-/// `[Calc HFOV]` and `[Lock FMV to 4/3 aspect]` - jumps into the code caves.
-const CODE_PATCHES: &[CodePatch] = &[
+/// One recognised build and the exact patch set that belongs to it.
+struct EngineProfile {
+    /// Short build name used in the loader log.
+    name: &'static str,
+    patches: &'static [CodePatch],
+    /// Code caves: `(va, bytes)`, written after the patches are verified.
+    caves: &'static [(usize, &'static [u8])],
+    /// Byte values accepted as untouched padding for a cave. Steam pads the
+    /// end of `.text` with `00`, the retail build with `CC`.
+    padding: &'static [u8],
+    /// Half-open `(first, end)` address range reserved for the caves.
+    cave_range: (usize, usize),
+}
+
+/// Steam build: `[Unlock aspect ratio]`, `[Lock VFOV to 4/3 aspect]`,
+/// `[Calc HFOV]` and `[Lock FMV to 4/3 aspect]`.
+const STEAM_PATCHES: &[CodePatch] = &[
     CodePatch {
         va: 0x005A_B499,
         original: &[0x74, 0x30],
@@ -204,10 +218,6 @@ const CODE_PATCHES: &[CodePatch] = &[
     },
 ];
 
-/// Range reserved for the HFOV/FMV caves (zero padding at the end of `.text`).
-const CAVE_FIRST: usize = 0x0064_138E;
-const CAVE_LAST: usize = 0x0064_1405;
-
 /// `[Calc HFOV]` cave: recompute the horizontal FOV from the real aspect and
 /// feed it back, including the early-out for an aspect at/below 0.3.
 const CAVE_HFOV_VA: usize = 0x0064_138E;
@@ -227,6 +237,81 @@ const CAVE_FMV: &[u8] = &[
     0xDB, 0x5C, 0xE4, 0x08, 0xDD, 0xD8, 0xE9, 0xD3, 0xF4, 0xF0, 0xFF,
 ];
 
+// --- retail build (R.G. Mechanics / Direct3D 8) ---------------------------
+//
+// Same Killer-M fix, different layout. The 4/3 constant is written into
+// padding and loaded instead of being recomputed, and the HFOV/FMV jumps point
+// into two adjacent caves at the end of `.sforce`. This is the byte-identical
+// `main.patch` used by the retail release; its padding is `CC`, not `00`.
+
+/// `[Lock VFOV to 4/3 aspect]`, `[Calc HFOV]`, `[Lock FMV to 4/3 aspect]`.
+const RETAIL_PATCHES: &[CodePatch] = &[
+    CodePatch {
+        va: 0x0056_9016,
+        original: &[0xCC, 0xCC, 0xCC, 0xCC],
+        patched: &[0xAB, 0xAA, 0xAA, 0x3F],
+    },
+    CodePatch {
+        va: 0x0056_9038,
+        original: &[0xDB, 0x44, 0x24, 0x08, 0xDA, 0x74, 0x24, 0x0C],
+        patched: &[0xD9, 0x05, 0x16, 0x90, 0x56, 0x00, 0x90, 0x90],
+    },
+    CodePatch {
+        va: 0x0056_2FB8,
+        original: &[0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00],
+        patched: &[0xE9, 0xDA, 0xD6, 0x06, 0x00, 0x90],
+    },
+    CodePatch {
+        va: 0x0052_A22F,
+        original: &[0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00],
+        patched: &[0xE9, 0x77, 0x64, 0x0A, 0x00, 0x90],
+    },
+];
+
+/// `[Calc HFOV]` cave (retail). Also contains the aspect guard that falls back
+/// to the original scaling when the value at `[ecx+0x0C]` is below 0.3.
+const CAVE_RETAIL_HFOV_VA: usize = 0x005D_066A;
+const CAVE_RETAIL_HFOV: &[u8] = &[
+    0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00, 0xD9, 0xF2, 0xDD, 0xD8, 0xD8, 0x0D, 0x23, 0xA1, 0x41, 0x00,
+    0x8B, 0x15, 0xE8, 0x95, 0x60, 0x00, 0xDB, 0x82, 0x80, 0x01, 0x00, 0x00, 0xDA, 0xB2, 0x84, 0x01,
+    0x00, 0x00, 0xDE, 0xC9, 0xD9, 0xE8, 0xD9, 0xF3, 0xE9, 0x27, 0x29, 0xF9, 0xFF, 0x81, 0x79, 0x0C,
+    0x9A, 0x99, 0x99, 0x3E, 0x7D, 0xCA, 0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00, 0xE9, 0x13, 0x29, 0xF9,
+    0xFF,
+];
+
+/// `[Lock FMV to 4/3 aspect]` cave (retail): force movie playback to 4:3.
+const CAVE_RETAIL_FMV_VA: usize = 0x005D_06AB;
+const CAVE_RETAIL_FMV: &[u8] = &[
+    0xDB, 0x44, 0xE4, 0x0C, 0xD8, 0x35, 0x23, 0xA1, 0x41, 0x00, 0xD9, 0xC0, 0xDA, 0x6C, 0xE4, 0x08,
+    0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00, 0xDB, 0x14, 0xE4, 0xD8, 0xC1, 0xDB, 0x5C, 0xE4, 0x08, 0xDD,
+    0xD8, 0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00, 0xE9, 0x5E, 0x9B, 0xF5, 0xFF,
+];
+
+/// Known builds, tried in order. The first profile whose bytes all match is
+/// applied; nothing is written for any other build.
+const PROFILES: &[EngineProfile] = &[
+    EngineProfile {
+        name: "Steam",
+        patches: STEAM_PATCHES,
+        caves: &[(CAVE_HFOV_VA, CAVE_HFOV), (CAVE_FMV_VA, CAVE_FMV)],
+        padding: &[0x00],
+        cave_range: (CAVE_HFOV_VA, CAVE_FMV_VA + CAVE_FMV.len()),
+    },
+    EngineProfile {
+        name: "retail R.G. Mechanics",
+        patches: RETAIL_PATCHES,
+        caves: &[
+            (CAVE_RETAIL_HFOV_VA, CAVE_RETAIL_HFOV),
+            (CAVE_RETAIL_FMV_VA, CAVE_RETAIL_FMV),
+        ],
+        padding: &[0x00, 0xCC],
+        cave_range: (
+            CAVE_RETAIL_HFOV_VA,
+            CAVE_RETAIL_FMV_VA + CAVE_RETAIL_FMV.len(),
+        ),
+    },
+];
+
 /// Set once the engine patch set is in place (the D3D hook is then skipped).
 static ENGINE_APPLIED: AtomicBool = AtomicBool::new(false);
 /// Set when the engine patch could not be applied (unknown build, wrong base).
@@ -234,13 +319,18 @@ static ENGINE_FAILED: AtomicBool = AtomicBool::new(false);
 static ENGINE_LOGGED: AtomicBool = AtomicBool::new(false);
 static ENGINE_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// Apply the engine-native Hor+ fix for the Steam build of Obscure 1.
+/// Index into [`PROFILES`] of the patch set that landed, if any.
+static APPLIED_PROFILE: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// Apply the engine-native Hor+ fix for a recognised Obscure 1 build.
 ///
 /// Returns `true` when the whole patch set is (already) in place. Anything
-/// unexpected - a different image base, bytes that match neither the original
-/// nor the patched form, a cave already used by another mod - makes it return
-/// `false` without writing, so the caller can fall back to the D3D9 hook.
-/// Safe to call repeatedly; the write phases are idempotent.
+/// unexpected - a different image base, bytes that match no known profile, a
+/// cave already used by another mod - makes it return `false` without writing,
+/// so the caller can fall back to the D3D9 hook (or, on the D3D8 retail build,
+/// simply leave the game untouched). Safe to call repeatedly; the write phases
+/// are idempotent, so an attempt made before a packer has unpacked the
+/// executable is retried on the next `DirectInput8Create`.
 pub unsafe fn apply_engine_fix() -> bool {
     if ENGINE_APPLIED.load(Ordering::Acquire) {
         return true;
@@ -251,46 +341,67 @@ pub unsafe fn apply_engine_fix() -> bool {
         return false;
     }
 
-    // Phase 1: verify every code patch before touching anything.
-    for patch in CODE_PATCHES {
-        if !bytes_equal(patch.va, patch.original) && !bytes_equal(patch.va, patch.patched) {
-            ENGINE_FAILED.store(true, Ordering::Relaxed);
-            return false;
+    for (index, profile) in PROFILES.iter().enumerate() {
+        if !profile_matches(profile) {
+            continue;
         }
-    }
-    // The caves live in zero padding; accept them empty or already written.
-    for (va, cave) in [(CAVE_HFOV_VA, CAVE_HFOV), (CAVE_FMV_VA, CAVE_FMV)] {
-        let untouched = bytes_zero(va, cave.len());
-        if !untouched && !bytes_equal(va, cave) {
-            ENGINE_FAILED.store(true, Ordering::Relaxed);
-            return false;
+        if apply_profile(profile) {
+            APPLIED_PROFILE.store(index, Ordering::Relaxed);
+            ENGINE_APPLIED.store(true, Ordering::Release);
+            return true;
         }
+        // The build matched but a write failed: do not stack another build's
+        // patch set on top of a partial one.
+        break;
     }
 
-    // Phase 2: write the code patches that are still original.
-    for patch in CODE_PATCHES {
+    ENGINE_FAILED.store(true, Ordering::Relaxed);
+    false
+}
+
+/// Verify a profile without writing: every patch is original or already
+/// patched, and every cave is untouched padding or already written.
+unsafe fn profile_matches(profile: &EngineProfile) -> bool {
+    for patch in profile.patches {
+        if !bytes_equal(patch.va, patch.original) && !bytes_equal(patch.va, patch.patched) {
+            return false;
+        }
+    }
+    for &(va, cave) in profile.caves {
+        let untouched = profile
+            .padding
+            .iter()
+            .any(|&pad| bytes_fill(va, cave.len(), pad));
+        if !untouched && !bytes_equal(va, cave) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Write one verified profile: code patches first, then the caves.
+unsafe fn apply_profile(profile: &EngineProfile) -> bool {
+    for patch in profile.patches {
         if bytes_equal(patch.va, patch.patched) {
             continue;
         }
         if !write_code(patch.va, patch.patched) {
-            ENGINE_FAILED.store(true, Ordering::Relaxed);
             return false;
         }
     }
-
-    // Phase 3: write the caves (padding area, already reserved above).
-    for (va, cave) in [(CAVE_HFOV_VA, CAVE_HFOV), (CAVE_FMV_VA, CAVE_FMV)] {
+    for &(va, cave) in profile.caves {
         if bytes_equal(va, cave) {
             continue;
         }
         if !write_code(va, cave) {
-            ENGINE_FAILED.store(true, Ordering::Relaxed);
             return false;
         }
     }
-
-    debug_assert!(CAVE_HFOV_VA >= CAVE_FIRST && CAVE_FMV_VA + CAVE_FMV.len() <= CAVE_LAST);
-    ENGINE_APPLIED.store(true, Ordering::Release);
+    let (first, end) = profile.cave_range;
+    debug_assert!(profile
+        .caves
+        .iter()
+        .all(|&(va, cave)| va >= first && va + cave.len() <= end));
     true
 }
 
@@ -298,10 +409,10 @@ unsafe fn bytes_equal(addr: usize, expected: &[u8]) -> bool {
     std::slice::from_raw_parts(addr as *const u8, expected.len()) == expected
 }
 
-unsafe fn bytes_zero(addr: usize, len: usize) -> bool {
+unsafe fn bytes_fill(addr: usize, len: usize, byte: u8) -> bool {
     std::slice::from_raw_parts(addr as *const u8, len)
         .iter()
-        .all(|&b| b == 0)
+        .all(|&b| b == byte)
 }
 
 /// Copy `bytes` to `addr`, temporarily making each touched page writable and
@@ -343,10 +454,13 @@ pub fn report_engine() {
         if ENGINE_LOGGED.swap(true, Ordering::SeqCst) {
             return;
         }
-        ctx.log_line(
-            "widescreen: engine Hor+ patch applied (aspect unlocked, VFOV 4:3, wide HFOV/culling, FMV 4:3)"
-                .to_string(),
-        );
+        let name = PROFILES
+            .get(APPLIED_PROFILE.load(Ordering::Relaxed))
+            .map(|p| p.name)
+            .unwrap_or("unknown build");
+        ctx.log_line(format!(
+            "widescreen: engine Hor+ patch applied ({name}; VFOV 4:3, wide HFOV/culling, FMV 4:3)"
+        ));
     } else if ENGINE_FAILED.load(Ordering::Relaxed)
         && !ENGINE_FAIL_LOGGED.swap(true, Ordering::SeqCst)
     {

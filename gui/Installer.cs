@@ -492,9 +492,10 @@ namespace ObscureModLoader
 
         /// <summary>
         /// True when the executable imports Direct3D 9 (the Steam builds).
-        /// Retail/GOG Obscure 1 and the R.G. Mechanics retail builds of
-        /// Obscure 1/2 import d3d8.dll instead, and the Hor+ fix cannot hook
-        /// them.
+        /// Obscure 1 is supported through an engine-native patch on both
+        /// Direct3D 9 and Direct3D 8, so it does not need this check. The
+        /// R.G. Mechanics retail build of Obscure 2 imports d3d8.dll and has
+        /// no widescreen support.
         /// </summary>
         public static bool UsesD3D9(string exe)
         {
@@ -661,16 +662,18 @@ namespace ObscureModLoader
                 log.AppendLine("Config: " + ini);
             }
 
-            // The checkbox only applies to the Direct3D 9 builds (Steam).
-            // Retail builds import d3d8.dll and have no D3D9 hook. Without an
-            // explicit value (command line) keep whatever the ini says.
+            // Obscure 1 is supported on both the Steam (Direct3D 9) and the
+            // R.G. Mechanics retail (Direct3D 8) builds through the
+            // engine-native patch. Other games need the Direct3D 9 hook.
+            // Without an explicit value (command line) keep the ini setting.
             bool wide = widescreen ?? GetWidescreen(game);
-            bool wideCapable = !isFinalExam && UsesD3D9(GameExe(game));
+            bool isObscure1 = FindFile(game, "Obscure.exe") != null;
+            bool wideCapable = !isFinalExam && (isObscure1 || UsesD3D9(GameExe(game)));
             if (!wideCapable)
             {
                 wide = false;
                 if (widescreen == true)
-                    log.AppendLine("Widescreen: not available for this build (requires Direct3D 9).");
+                    log.AppendLine("Widescreen: not available for this build.");
             }
             if (!isFinalExam)
             {
@@ -1263,8 +1266,9 @@ namespace ObscureModLoader
             chkRemove.Enabled = hasExe;
 
             string kind = GameKindOf(path);
-            bool wideAvailable = hasExe && kind != null && kind != "finalexam"
-                && Installer.UsesD3D9(Installer.GameExe(path));
+            bool wideAvailable = hasExe && (kind == "obscure1"
+                || (kind != null && kind != "finalexam"
+                    && Installer.UsesD3D9(Installer.GameExe(path))));
             chkWide.Enabled = wideAvailable;
             if (wideAvailable)
             {
