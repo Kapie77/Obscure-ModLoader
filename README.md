@@ -397,9 +397,9 @@ Obscure 1 was built around a fixed projection, so only changing the resolution
 in the game options stretches the image: the 3D scene keeps the original field
 of view and everything looks wider. The loader can optionally fix this with a
 Hor+ projection: the vertical field of view is preserved and the horizontal one
-grows to fill the screen. On Obscure 1 the engine's own 4:3 frame rectangle is
-widened as well, so the HUD, the darkness overlay and the fade after a room
-change cover the whole screen instead of a dark square in the middle.
+grows to fill the screen. On Obscure 1 the widened viewport gives a true
+full-width picture while the HUD, the world-item markers and the darkness
+overlay stay at their normal size and position.
 **Obscure 2 is not supported yet** — its Steam and retail engines keep the 3D
 world in a fixed 4:3 area even when the viewport and projection are corrected,
 so the image stays pillarboxed (see the note below).
@@ -416,7 +416,7 @@ Notes:
 - set the game itself to a 16:9 resolution (for example 1920x1080) in its video
   options; the fix uses the aspect of the current viewport;
 - works on builds that import `d3d9.dll!Direct3DCreate9`; the Obscure 1 Steam
-  release is the build where the full-width frame is confirmed. The
+  release is the build where the full-width Hor+ output is confirmed. The
   R.G. Mechanics retail builds of Obscure 1 and Obscure 2 import `d3d8.dll`, so
   they cannot use this fix and the installer disables the checkbox. Final Exam
   does not need it and the checkbox is disabled there too;
@@ -425,10 +425,11 @@ Notes:
   its original 4:3 area, so the result is visually identical to widescreen off.
   Do not expect a widescreen image on Obscure 2 yet;
 - turning the option off restores the original rendering exactly;
-- on Obscure 1 the 2D layers follow the real screen width, so full-frame
-  artwork (title screen and menu backgrounds) is scaled to 16:9 while text and
-  HUD icons keep their size. On Obscure 2 only the 3D projection changes, and
-  the menus stay 4:3;
+- on Obscure 1 the 3D scene fills the screen and the 2D HUD, item icons and
+  world-item markers keep their normal size and placement (they are no longer
+  zoomed or clipped at the bottom edge); the engine's old 4:3 frame is left
+  untouched, so a room-change fade may not reach the screen edges. On Obscure 2
+  only the 3D projection changes, and the menus stay 4:3;
 - pre-rendered videos (`.bik`) keep their original aspect;
 - if the hook cannot be installed, the game runs exactly as before and the log
   shows `widescreen: NOT installed ...`;
@@ -723,16 +724,15 @@ left alone. The aspect comes from `GetViewport`, with the back-buffer and the
 focus window as fallbacks. A full-height, centered 4:3 viewport is widened to
 the back buffer and the current projection is re-applied.
 
-On Obscure 1 the engine also lays out the HUD, the darkness overlay and the
-room-change fade from that same 4:3 rectangle, so a viewport-only fix leaves
-them as a dark square in the middle of the screen. The loader therefore scans
-the executable for the rectangle computation (`w = min(screenW, height*4/3)`,
-then `x = (screenW - w)/2`) and replaces the clamp with `w = screenW`; the
-engine then uses the real screen width for both the viewport and the 2D layers.
-The pattern is matched byte-for-byte per build, and an unrecognised executable
-keeps the original rectangle (the log then notes that the 2D layer stays 4:3).
-Only that instruction sequence is rewritten; nothing else in the executable is
-touched, and nothing is written to disk. Final Exam is skipped.
+On Obscure 1 the HUD, world-item markers and darkness overlay are laid out in
+back-buffer coordinates, so widening the viewport is enough and they keep their
+normal size. The engine also builds its own 4:3 frame rectangle that is used for
+the room-change fade; widening that rectangle was tried but made the engine
+upscale the whole 1440-wide frame to the screen (a uniform 1.33x zoom that
+cropped the top/bottom HUD and the world-item markers), so it is deliberately
+left untouched. Only the projection and the 3D viewport are changed; nothing in
+the executable is rewritten and nothing is written to disk. Final Exam is
+skipped.
 
 Obscure 2 installs the same hooks and the log shows the wider viewport and a
 Hor+ projection, but the engine still confines the world to its original 4:3
@@ -851,13 +851,13 @@ another game does nothing.
   redirected; write/read-write opens keep the original path. Assets are mostly
   loaded lazily, so a full `trace = 1` log only appears after the game finishes
   its (long) boot.
-- **Widescreen:** the 3D perspective projection is corrected and, on Obscure 1,
-  the engine's 4:3 frame rectangle is widened too, so the HUD, darkness overlay
-  and room-change fade cover the whole screen. Full-frame artwork (title and
-  menu backgrounds) is then scaled to 16:9; text and HUD icons keep their size.
-  Pre-rendered videos keep their original aspect. Obscure 1 (Steam) is the build
-  where the full-width frame is confirmed; the Direct3D 8 retail builds cannot
-  use the fix, and Obscure 2 keeps a 4:3 world (see the widescreen section).
+- **Widescreen:** the 3D perspective projection and the 3D viewport are
+  corrected, giving a true full-width Hor+ picture on Obscure 1 while the HUD,
+  item icons and world-item markers keep their normal size and are not clipped.
+  The engine's 4:3 frame rectangle is left untouched. Pre-rendered videos keep
+  their original aspect. Obscure 1 (Steam) is the confirmed build; the Direct3D 8
+  retail builds cannot use the fix, and Obscure 2 keeps a 4:3 world (see the
+  widescreen section).
 
 ---
 
@@ -867,7 +867,7 @@ another game does nothing.
 src/lib.rs          implementation (game profiles, mod scan + hooks + dinput8 proxy)
 src/hvt.rs          Final Exam .hvt: parse + mip 0 encode (BGRA/BGRX/DXT1/DXT5)
 src/texture.rs      .dic/.dip containers: parse, mip 0, PNG/TGA/BMP, LZO1X
-src/widescreen.rs   optional 16:9 Hor+ fix: projection hook + Obscure 1 frame rect
+src/widescreen.rs   optional 16:9 Hor+ fix: projection + viewport hooks
 Cargo.toml
 ObscureModLoader.exe  Windows GUI installer (self-contained, no .cmd)
 gui/Installer.cs      GUI source (C# WinForms)

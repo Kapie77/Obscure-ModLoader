@@ -2464,15 +2464,13 @@ fn ensure_init() {
     // Optional Hor+ widescreen fix. Patch the d3d9 IAT entry during DLL load,
     // before the game calls `Direct3DCreate9`.
     if WIDESCREEN_ENABLED.load(Ordering::Relaxed) && !game.is_final_exam() {
-        let d3d9 = unsafe { widescreen::install() };
-        // Obscure 1 keeps its HUD, darkness overlay and room-change fade inside
-        // the engine's own 4:3 rectangle, so widen that rectangle too. Obscure 2
-        // keeps a 4:3 2D layer on purpose: only its 3D viewport is widened.
-        if d3d9 && game == Game::Obscure1 {
-            unsafe {
-                widescreen::patch_frame_rect();
-            }
+        unsafe {
+            widescreen::install();
         }
+        // The engine's 4:3 frame rectangle is intentionally left alone. Widening
+        // it made the engine upscale the whole 1440-wide frame to the screen (a
+        // uniform 1.33x zoom that cropped the top/bottom HUD and the world-item
+        // markers). Only the 3D viewport is widened.
         widescreen::report();
     }
 
