@@ -1,6 +1,6 @@
 [package]
 name = "obscure2-modloader"
-version = "1.4.1"
+version = "1.4.2"
 edition = "2021"
 description = "Loose-file mod loader for Obscure 1, Obscure 2 and Final Exam (HVP archive overlay via a dinput8 proxy DLL)"
 

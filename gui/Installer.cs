@@ -20,7 +20,7 @@ namespace ObscureModLoader
 {
     internal static class Program
     {
-        public const string Version = "v1.4.1";
+        public const string Version = "v1.4.2";
 
         [STAThread]
         private static int Main(string[] args)

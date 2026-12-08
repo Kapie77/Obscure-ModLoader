@@ -23,12 +23,16 @@
 //! because the engine installs it through a state block instead of a direct
 //! `SetTransform` call. 2D/HUD passes (orthographic projection) are skipped.
 //!
-//! Obscure 1's HUD, world-item markers and darkness overlay are laid out in the
-//! back-buffer coordinate space, so they follow the widened viewport on their
-//! own. The engine's internal 4:3 frame rectangle is deliberately left alone:
-//! widening it made the engine upscale the whole 1440-wide frame to the screen,
-//! a uniform 1.33x zoom that cropped the top/bottom HUD and the world-item
-//! markers.
+//! The D3D hook only widens what the GPU draws. The engine keeps culling the
+//! world against its own 4:3 field of view, so props that only become visible
+//! in the extra side bands are dropped until the player walks them into the old
+//! view. That is why Obscure 1 (Steam / Direct3D 9) gets a different treatment
+//! in [`apply_engine_fix`]: the engine itself is patched to render a real Hor+
+//! camera (unlock the internal frame to the back buffer, pin the vertical FOV
+//! to the 4:3 reference, and recompute the horizontal FOV from the real wide
+//! aspect). The horizontal FOV also feeds the culling frustum, so the side
+//! bands are no longer culled. When that patch set is applied the generic D3D
+//! hook is skipped; otherwise (other builds/games) the hook is the fallback.
 //!
 //! The caller's matrix is never modified: an adjusted copy is handed to the
 //! real `SetTransform`. That also avoids compounding the change when the engine
@@ -137,6 +141,221 @@ static ADJUSTED: AtomicUsize = AtomicUsize::new(0);
 static LAST_ASPECT: AtomicU32 = AtomicU32::new(0);
 static INSTALL_LOGGED: AtomicBool = AtomicBool::new(false);
 static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
+
+// ---------------------------------------------------------------------------
+// Obscure 1 (Steam / Direct3D 9): engine-native Hor+ fix
+// ---------------------------------------------------------------------------
+//
+// Reproduces the community fix by Killer-M (same patch set shipped on
+// PCGamingWiki as the "Obscure widescreen / multimonitor FOV fix"). Instead of
+// rewriting the projection at the D3D level, the engine is patched so its own
+// camera uses the real wide aspect:
+//
+// 1. unlock the internal frame rectangle so the 3D frame is the full back
+//    buffer instead of a centered 4:3 one;
+// 2. pin the vertical FOV to the 4:3 reference (Hor+);
+// 3. recompute the horizontal FOV from the real aspect - this value also feeds
+//    the culling frustum, so props in the side bands are no longer culled;
+// 4. keep FMVs at 4:3 so prerendered video is not stretched.
+//
+// The addresses below are the installed VAs of the Steam build (image base
+// `0x400000`). Everything is verified against the original bytes before any
+// write, so an unknown/relocated build simply falls back to the D3D hook.
+
+/// Preferred image base of the Steam build.
+const IMAGE_BASE: usize = 0x0040_0000;
+
+/// A short in-place code patch: `original` must still be present (or
+/// `patched` already applied) for the whole fix to be considered safe.
+struct CodePatch {
+    va: usize,
+    original: &'static [u8],
+    patched: &'static [u8],
+}
+
+/// `[Unlock aspect ratio]` - turn the `je` that selects the 4:3 frame branch
+/// into an unconditional jump to the full-screen branch.
+/// `[Lock VFOV to 4/3 aspect]` - replace `fild/fidiv/fstp` with a constant 4/3.
+/// `[Calc HFOV]` and `[Lock FMV to 4/3 aspect]` - jumps into the code caves.
+const CODE_PATCHES: &[CodePatch] = &[
+    CodePatch {
+        va: 0x005A_B499,
+        original: &[0x74, 0x30],
+        patched: &[0xEB, 0x30],
+    },
+    CodePatch {
+        va: 0x0059_4A55,
+        original: &[
+            0xDB, 0x44, 0x24, 0x0C, 0xDA, 0x74, 0x24, 0x10, 0xD9, 0x5C, 0x24, 0x0C,
+        ],
+        patched: &[
+            0xC7, 0x44, 0xE4, 0x0C, 0xAB, 0xAA, 0xAA, 0x3F, 0x90, 0x90, 0x90, 0x90,
+        ],
+    },
+    CodePatch {
+        va: 0x0059_0A69,
+        original: &[0xDD, 0x05, 0x40, 0x26, 0x64, 0x00],
+        patched: &[0xE9, 0x58, 0x09, 0x0B, 0x00, 0x90],
+    },
+    CodePatch {
+        va: 0x0055_08D3,
+        original: &[0x50, 0x6A, 0x00, 0x8B, 0xCF],
+        patched: &[0xE9, 0x02, 0x0B, 0x0F, 0x00],
+    },
+];
+
+/// Range reserved for the HFOV/FMV caves (zero padding at the end of `.text`).
+const CAVE_FIRST: usize = 0x0064_138E;
+const CAVE_LAST: usize = 0x0064_1405;
+
+/// `[Calc HFOV]` cave: recompute the horizontal FOV from the real aspect and
+/// feed it back, including the early-out for an aspect at/below 0.3.
+const CAVE_HFOV_VA: usize = 0x0064_138E;
+const CAVE_HFOV: &[u8] = &[
+    0xDC, 0x0D, 0x40, 0x26, 0x64, 0x00, 0xD9, 0xF2, 0xDD, 0xD8, 0xD8, 0x0D, 0xBC, 0x36, 0x64, 0x00,
+    0xA1, 0x90, 0xB8, 0x6A, 0x00, 0xDB, 0x80, 0x88, 0x01, 0x00, 0x00, 0xDA, 0xB0, 0x8C, 0x01, 0x00,
+    0x00, 0xDE, 0xC9, 0xD9, 0xE8, 0xD9, 0xF3, 0xDC, 0x35, 0x40, 0x26, 0x64, 0x00, 0xDD, 0x05, 0x40,
+    0x26, 0x64, 0x00, 0xE9, 0xA9, 0xF6, 0xF4, 0xFF, 0x81, 0x79, 0x0C, 0x9A, 0x99, 0x99, 0x3E, 0x7D,
+    0xBF, 0xDD, 0x05, 0x40, 0x26, 0x64, 0x00, 0xE9, 0x95, 0xF6, 0xF4, 0xFF,
+];
+
+/// `[Lock FMV to 4/3 aspect]` cave: force movie playback to the 4:3 ratio.
+const CAVE_FMV_VA: usize = 0x0064_13DA;
+const CAVE_FMV: &[u8] = &[
+    0x50, 0x6A, 0x00, 0x8B, 0xCF, 0xDB, 0x44, 0xE4, 0x0C, 0xD8, 0x35, 0xBC, 0x36, 0x64, 0x00, 0xD9,
+    0xC0, 0xDA, 0x6C, 0xE4, 0x08, 0xDC, 0x0D, 0x40, 0x26, 0x64, 0x00, 0xDB, 0x14, 0xE4, 0xD8, 0xC1,
+    0xDB, 0x5C, 0xE4, 0x08, 0xDD, 0xD8, 0xE9, 0xD3, 0xF4, 0xF0, 0xFF,
+];
+
+/// Set once the engine patch set is in place (the D3D hook is then skipped).
+static ENGINE_APPLIED: AtomicBool = AtomicBool::new(false);
+/// Set when the engine patch could not be applied (unknown build, wrong base).
+static ENGINE_FAILED: AtomicBool = AtomicBool::new(false);
+static ENGINE_LOGGED: AtomicBool = AtomicBool::new(false);
+static ENGINE_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Apply the engine-native Hor+ fix for the Steam build of Obscure 1.
+///
+/// Returns `true` when the whole patch set is (already) in place. Anything
+/// unexpected - a different image base, bytes that match neither the original
+/// nor the patched form, a cave already used by another mod - makes it return
+/// `false` without writing, so the caller can fall back to the D3D9 hook.
+/// Safe to call repeatedly; the write phases are idempotent.
+pub unsafe fn apply_engine_fix() -> bool {
+    if ENGINE_APPLIED.load(Ordering::Acquire) {
+        return true;
+    }
+    let base = GetModuleHandleW(std::ptr::null()) as usize;
+    if base != IMAGE_BASE {
+        ENGINE_FAILED.store(true, Ordering::Relaxed);
+        return false;
+    }
+
+    // Phase 1: verify every code patch before touching anything.
+    for patch in CODE_PATCHES {
+        if !bytes_equal(patch.va, patch.original) && !bytes_equal(patch.va, patch.patched) {
+            ENGINE_FAILED.store(true, Ordering::Relaxed);
+            return false;
+        }
+    }
+    // The caves live in zero padding; accept them empty or already written.
+    for (va, cave) in [(CAVE_HFOV_VA, CAVE_HFOV), (CAVE_FMV_VA, CAVE_FMV)] {
+        let untouched = bytes_zero(va, cave.len());
+        if !untouched && !bytes_equal(va, cave) {
+            ENGINE_FAILED.store(true, Ordering::Relaxed);
+            return false;
+        }
+    }
+
+    // Phase 2: write the code patches that are still original.
+    for patch in CODE_PATCHES {
+        if bytes_equal(patch.va, patch.patched) {
+            continue;
+        }
+        if !write_code(patch.va, patch.patched) {
+            ENGINE_FAILED.store(true, Ordering::Relaxed);
+            return false;
+        }
+    }
+
+    // Phase 3: write the caves (padding area, already reserved above).
+    for (va, cave) in [(CAVE_HFOV_VA, CAVE_HFOV), (CAVE_FMV_VA, CAVE_FMV)] {
+        if bytes_equal(va, cave) {
+            continue;
+        }
+        if !write_code(va, cave) {
+            ENGINE_FAILED.store(true, Ordering::Relaxed);
+            return false;
+        }
+    }
+
+    debug_assert!(CAVE_HFOV_VA >= CAVE_FIRST && CAVE_FMV_VA + CAVE_FMV.len() <= CAVE_LAST);
+    ENGINE_APPLIED.store(true, Ordering::Release);
+    true
+}
+
+unsafe fn bytes_equal(addr: usize, expected: &[u8]) -> bool {
+    std::slice::from_raw_parts(addr as *const u8, expected.len()) == expected
+}
+
+unsafe fn bytes_zero(addr: usize, len: usize) -> bool {
+    std::slice::from_raw_parts(addr as *const u8, len)
+        .iter()
+        .all(|&b| b == 0)
+}
+
+/// Copy `bytes` to `addr`, temporarily making each touched page writable and
+/// flushing the instruction cache afterwards. Returns `false` on failure.
+unsafe fn write_code(addr: usize, bytes: &[u8]) -> bool {
+    let mut written = 0usize;
+    while written < bytes.len() {
+        let cur = addr + written;
+        let page = cur & !0xFFF;
+        let remaining = bytes.len() - written;
+        let in_page = remaining.min(page + 0x1000 - cur);
+        let mut old = 0u32;
+        if VirtualProtect(page as *mut c_void, 0x1000, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr().add(written), cur as *mut u8, in_page);
+        let mut tmp = 0u32;
+        VirtualProtect(page as *mut c_void, 0x1000, old, &mut tmp);
+        FlushInstructionCache(GetCurrentProcess(), cur as *const c_void, in_page);
+        written += in_page;
+    }
+    true
+}
+
+/// Write the engine-patch status to the loader log once.
+pub fn report_engine() {
+    if !super::WIDESCREEN_ENABLED.load(Ordering::Relaxed)
+        || super::FINAL_EXAM.load(Ordering::Relaxed)
+    {
+        return;
+    }
+    let Some(m) = super::CTX.get() else {
+        return;
+    };
+    let Ok(mut ctx) = m.lock() else {
+        return;
+    };
+    if ENGINE_APPLIED.load(Ordering::Acquire) {
+        if ENGINE_LOGGED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        ctx.log_line(
+            "widescreen: engine Hor+ patch applied (aspect unlocked, VFOV 4:3, wide HFOV/culling, FMV 4:3)"
+                .to_string(),
+        );
+    } else if ENGINE_FAILED.load(Ordering::Relaxed)
+        && !ENGINE_FAIL_LOGGED.swap(true, Ordering::SeqCst)
+    {
+        ctx.log_line(
+            "widescreen: engine patch not applied (unknown build); falling back to the Direct3D9 hook"
+                .to_string(),
+        );
+    }
+}
 
 /// Install the `Direct3DCreate9` IAT hook. Safe to call repeatedly: returns
 /// `false` while d3d9 (or the IAT) is not ready, and never panics.
@@ -315,7 +534,9 @@ unsafe extern "system" fn set_viewport(device: *mut c_void, vp: *const D3DViewpo
     // sets a full-height, centered viewport narrower than the back buffer and
     // lets the rest of the buffer stay black. Widen that viewport to the whole
     // back buffer so the extra horizontal space is actually used (Hor+).
-    if super::WIDESCREEN_ENABLED.load(Ordering::Relaxed) {
+    if super::WIDESCREEN_ENABLED.load(Ordering::Relaxed)
+        && !ENGINE_APPLIED.load(Ordering::Relaxed)
+    {
         let packed = BACK_BUFFER.load(Ordering::Relaxed);
         let bw = packed >> 16;
         let bh = packed & 0xFFFF;
@@ -461,6 +682,10 @@ unsafe extern "system" fn set_transform(
 /// Rewrite the horizontal scale of a perspective projection (Hor+).
 /// Returns `true` when `matrix` should be used instead of the original.
 unsafe fn adjust_projection(matrix: &mut D3DMatrix, device: *mut c_void) -> bool {
+    // The engine-native patch already builds a real Hor+ projection.
+    if ENGINE_APPLIED.load(Ordering::Relaxed) {
+        return false;
+    }
     let m = matrix.m;
 
     // NaN/inf in a projection would poison the whole scene.

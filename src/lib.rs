@@ -2461,17 +2461,24 @@ fn ensure_init() {
     let ctx_mutex = CTX.get_or_init(|| Mutex::new(Ctx::init(game)));
     FINAL_EXAM.store(game.is_final_exam(), Ordering::Relaxed);
 
-    // Optional Hor+ widescreen fix. Patch the d3d9 IAT entry during DLL load,
-    // before the game calls `Direct3DCreate9`.
+    // Optional Hor+ widescreen fix. Obscure 1 (Steam/D3D9) is patched at the
+    // engine level so the camera and the culling frustum use the real wide
+    // aspect; that also fixes props disappearing in the side bands. Only when
+    // that patch set does not match the running build do we fall back to the
+    // generic Direct3D9 projection hook (retail D3D8 builds stay unsupported).
     if WIDESCREEN_ENABLED.load(Ordering::Relaxed) && !game.is_final_exam() {
-        unsafe {
-            widescreen::install();
+        let engine = game == Game::Obscure1 && unsafe { widescreen::apply_engine_fix() };
+        if !engine {
+            unsafe {
+                widescreen::install();
+            }
+            // The engine's 4:3 frame rectangle is intentionally left alone.
+            // Widening it made the engine upscale the whole 1440-wide frame to
+            // the screen (a uniform 1.33x zoom that cropped the top/bottom HUD
+            // and the world-item markers). Only the 3D viewport is widened.
+            widescreen::report();
         }
-        // The engine's 4:3 frame rectangle is intentionally left alone. Widening
-        // it made the engine upscale the whole 1440-wide frame to the screen (a
-        // uniform 1.33x zoom that cropped the top/bottom HUD and the world-item
-        // markers). Only the 3D viewport is widened.
-        widescreen::report();
+        widescreen::report_engine();
     }
 
     if HOOKED.load(Ordering::Relaxed) {
