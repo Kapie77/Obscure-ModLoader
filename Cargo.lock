@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "obscure2-modloader"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "flate2",
  "png",

@@ -2462,11 +2462,11 @@ fn ensure_init() {
     FINAL_EXAM.store(game.is_final_exam(), Ordering::Relaxed);
 
     // Optional Hor+ widescreen fix. Obscure 1 is patched at the engine level
-    // (Steam/D3D9 and retail R.G. Mechanics/D3D8 each have a verified patch
-    // set) so the camera and the culling frustum use the real wide aspect;
-    // that also fixes props disappearing in the side bands. Only when no patch
-    // set matches the running build do we fall back to the generic Direct3D9
-    // projection hook.
+    // (Steam/D3D9 and the retail R.G. Mechanics/GOG executable, which is the
+    // same file, each have a verified patch set) so the camera and the culling
+    // frustum use the real wide aspect; that also fixes props disappearing in
+    // the side bands. Only when no patch set matches the running build do we
+    // fall back to the generic Direct3D9 projection hook.
     if WIDESCREEN_ENABLED.load(Ordering::Relaxed) && !game.is_final_exam() {
         let engine = game == Game::Obscure1 && unsafe { widescreen::apply_engine_fix() };
         if !engine {

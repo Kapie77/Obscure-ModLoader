@@ -33,8 +33,9 @@
 //! internal frame to the back buffer). The horizontal FOV also feeds the
 //! culling frustum, so the side bands are no longer culled. When a known patch
 //! set matches, the generic D3D hook is skipped; otherwise the hook is the
-//! fallback (Direct3D 9 only, so the Direct3D 8 retail build needs the engine
-//! patch).
+//! fallback (Direct3D 9 only, so a Direct3D 8 build needs the engine patch or
+//! the d3d8to9 wrapper; GOG ships the same executable as the R.G. Mechanics
+//! retail build, so it uses that engine patch).
 //!
 //! The caller's matrix is never modified: an adjusted copy is handed to the
 //! real `SetTransform`. That also avoids compounding the change when the engine
@@ -145,7 +146,7 @@ static INSTALL_LOGGED: AtomicBool = AtomicBool::new(false);
 static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------
-// Obscure 1 (Steam Direct3D 9 / retail Direct3D 8): engine-native Hor+ fix
+// Obscure 1 (Steam Direct3D 9 / retail and GOG Direct3D 8): engine-native Hor+ fix
 // ---------------------------------------------------------------------------
 //
 // Reproduces the community fix by Killer-M (same patch set shipped on
@@ -160,9 +161,10 @@ static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 //    the culling frustum, so props in the side bands are no longer culled;
 // 4. keep FMVs at 4:3 so prerendered video is not stretched.
 //
-// Two builds are recognised. Each profile is checked byte-for-byte before
-// anything is written, so an unknown/relocated build simply falls back to the
-// Direct3D 9 hook (or stays untouched, for the D3D8 retail build).
+// Two build profiles are recognised (Steam and the retail executable, which
+// GOG ships unchanged). Each profile is checked byte-for-byte before anything
+// is written, so an unknown/relocated build simply falls back to the Direct3D 9
+// hook (or stays untouched, for a Direct3D 8 build without the wrapper).
 
 /// Preferred image base shared by both supported builds.
 const IMAGE_BASE: usize = 0x0040_0000;
@@ -298,7 +300,7 @@ const PROFILES: &[EngineProfile] = &[
         cave_range: (CAVE_HFOV_VA, CAVE_FMV_VA + CAVE_FMV.len()),
     },
     EngineProfile {
-        name: "retail R.G. Mechanics",
+        name: "retail R.G. Mechanics / GOG",
         patches: RETAIL_PATCHES,
         caves: &[
             (CAVE_RETAIL_HFOV_VA, CAVE_RETAIL_HFOV),
