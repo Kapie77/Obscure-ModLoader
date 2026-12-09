@@ -49,6 +49,12 @@ patches nativos próprio para o Obscure 1 de varejo, enquanto o Obscure 2 de
 varejo ainda não tem suporte a widescreen (veja
 [Widescreen](#widescreen-169)).
 
+A correção de widescreen também chega às duas builds Direct3D 8: quando nenhum
+perfil do motor bate, o loader patcheia o `Direct3DCreate9` dentro do wrapper
+`d3d8to9` (`d3d8.dll`) em vez do executável principal. Ligue a opção **D3D8 ->
+D3D9 wrapper** junto com a correção de widescreen na build de varejo russa e na
+demo americana (veja [Widescreen](#widescreen-169)).
+
 A **versão de varejo chinesa do Obscure 1** (SafeDisc) é suportada **só no
 Windows XP, por enquanto**, com a DLL compatível com XP descrita em
 [Windows XP (versão chinesa de varejo)](#windows-xp-versão-chinesa-de-varejo).
@@ -71,12 +77,14 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
   está selecionado e depois a arte do Obscure 1, do Obscure 2 ou do Final Exam;
 - **INSTALL** copia a `dinput8.dll` e cria a `~mods`;
 - **Widescreen fix (16:9)** liga a correção opcional de projeção Hor+ do
-  Obscure 1, Steam e varejo R.G. Mechanics (desligada por padrão; desabilitada
-  no Final Exam e na build de varejo Direct3D 8 do Obscure 2; veja as
-  [observações de widescreen](#widescreen-169));
-- **D3D8 -> D3D9 wrapper** instala o `d3d8to9` (crosire, BSD 2-Clause) somente na
-  build Direct3D 8 da R.G. Mechanics do Obscure 1, eliminando o engasgo do
-  caminho legado `d3d8thk` no Windows moderno (veja as
+  Obscure 1 (Steam, GOG, varejo russo e varejo R.G. Mechanics, além da demo
+  americana; nas builds Direct3D 8 ela precisa do wrapper abaixo; desligada por
+  padrão; desabilitada no Final Exam e na build de varejo Direct3D 8 do Obscure 2;
+  veja as [observações de widescreen](#widescreen-169));
+- **D3D8 -> D3D9 wrapper** instala o `d3d8to9` (crosire, BSD 2-Clause) somente nas
+  builds Direct3D 8 do Obscure 1, eliminando o engasgo do caminho legado
+  `d3d8thk` no Windows moderno e habilitando o hook de widescreen nas builds sem
+  perfil do motor (varejo russo, demo americana; veja as
   [observações do wrapper](#engasgo-na-build-de-varejo-direct3d-8)). Fica
   desabilitado na build da Steam, que já importa Direct3D 9;
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
@@ -307,7 +315,9 @@ Obscure\
 
 A demo americana (`Dreamcatcher\Obscure`) usa o mesmo layout e perfil: a pasta
 `~mods` fica ao lado do `obscure.exe`, e os arquivos da demo
-(`datapack.hvp`, `datacach.hvp`, `strmpack_pc.hvp`) são lidos do mesmo jeito.
+(`datapack.hvp`, `datacach.hvp`, `strmpack_pc.hvp`) são lidos do mesmo jeito. Ela
+importa Direct3D 8, então a correção de widescreen dela usa o wrapper
+`d3d8to9` (veja [Widescreen](#widescreen-169)).
 
 ### Final Exam
 
@@ -440,11 +450,16 @@ Observações:
   de vídeo; a correção usa o aspecto do viewport atual;
 - no Obscure 1 a correção faz patches na memória do executável (nenhum arquivo é
   alterado). As builds da Steam e de varejo da R.G. Mechanics têm cada uma sua
-  assinatura de bytes verificada. Se nenhum perfil bater, a build da Steam cai no
-  hook genérico de projeção do Direct3D 9; a build de varejo é Direct3D 8 e fica
-  intacta. A build de varejo do Obscure 2 não pode usar nenhum dos dois caminhos
-  e o instalador desabilita a caixa. O Final Exam também não precisa e a caixa
-  fica desabilitada;
+  assinatura de bytes verificada. Se nenhum perfil bater, o loader cai no hook
+  genérico de projeção do Direct3D 9: numa build Direct3D 9 ele patcheia o
+  módulo principal e numa build Direct3D 8 patcheia o `d3d8.dll` quando esse
+  módulo é o wrapper `d3d8to9`. É assim que a **build de varejo russa (CD da
+  1C)** e a **demo americana** ganham widescreen: instale o **D3D8 -> D3D9
+  wrapper** e ligue esta opção. O wrapper é o mesmo usado para o engasgo logo
+  abaixo. Numa build Direct3D 8 sem o wrapper o jogo fica intacto. A build de
+  varejo do Obscure 2 não pode usar nenhum dos dois caminhos e o instalador
+  desabilita a caixa. O Final Exam também não precisa e a caixa fica
+  desabilitada;
 - **Obscure 2 (Steam e varejo):** na Steam os hooks são instalados e o log mostra
   o viewport e a projeção mais largos, mas o motor continua desenhando o mundo
   dentro da área 4:3 original, então o resultado é visualmente igual ao
@@ -474,6 +489,10 @@ Mours (crosire) como `d3d8.dll` ao lado do `Obscure.exe`. O wrapper converte as
 chamadas Direct3D 8 para Direct3D 9, que é o que a build da Steam já faz
 nativamente. A apresentação em jogo então fica em 60 fps (vsync) sem quedas
 sustentadas.
+
+Nas builds Direct3D 8 sem perfil de widescreen do motor (varejo russo, demo
+americana) o wrapper também expõe o `Direct3DCreate9` ao loader, então a caixa
+de widescreen consegue instalar o hook genérico de projeção nelas.
 
 - só é tratado na build Direct3D 8 do **Obscure 1**; a build da Steam e o
   Obscure 2 não são tocados (o Obscure 2 mantém o `d3d8.dll`/wrapper dele, se
@@ -781,8 +800,11 @@ culling) e mantém os FMVs em 4:3. A de varejo usa três: a constante 4/3 é
 gravada no padding e carregada em vez de recalculada, mais os saltos de FOV
 horizontal e FMV para duas caves adjacentes. Nada é gravado em disco; os
 patches só existem no processo em execução. Se nenhum perfil bater, o patch
-nativo é ignorado e o hook genérico do Direct3D 9 é instalado no lugar (a build
-de varejo é Direct3D 8 e fica intacta).
+nativo é ignorado e o hook genérico do Direct3D 9 é instalado no lugar. Numa
+build Direct3D 8 o hook só é alcançável pelo wrapper `d3d8to9`, então o loader
+procura o slot da IAT de `Direct3DCreate9` primeiro no módulo principal e depois
+no `d3d8.dll`. Isso cobre a build de varejo russa (CD da 1C) e a demo americana
+sem perfil estático do motor; sem o wrapper a build fica intacta.
 
 O hook patcheia a entrada da IAT do módulo principal para
 `d3d9.dll!Direct3DCreate9` e depois `IDirect3D9::CreateDevice` e
@@ -798,8 +820,10 @@ O hook só muda o que a GPU desenha: o motor continua fazendo culling contra o
 próprio campo de visão, então objetos que só apareceriam nas faixas laterais
 podem ser descartados até o jogador se aproximar. Por isso a correção nativa
 acima é preferida no Obscure 1 — ela também acerta o frustum de culling. O hook
-continua sendo o reserva para outras builds Direct3D 9 e é o que o Obscure 2
-usa. O Final Exam é ignorado.
+continua sendo o reserva para outras builds Direct3D 9 e para as builds
+Direct3D 8 rodando pelo wrapper `d3d8to9` (varejo russo, demo americana), onde
+dá uma imagem Hor+ correta mas mantém essa limitação de culling. Também é o que
+o Obscure 2 usa. O Final Exam é ignorado.
 
 No Obscure 2 os mesmos hooks são instalados e o log mostra o viewport e uma
 projeção Hor+, mas o motor continua confinando o mundo à área 4:3 original na
@@ -927,8 +951,10 @@ outro jogo não faz nada.
   realmente de largura total enquanto o HUD, os ícones de itens e os marcadores
   de itens do cenário mantêm o tamanho normal e não são cortados. Vídeos
   pré-renderizados ficam em 4:3. Outras builds Direct3D 9 caem no hook de
-  projeção/viewport; a build de varejo Direct3D 8 do Obscure 2 não pode usar a
-  correção, e o Obscure 2 mantém o mundo em 4:3 (veja a seção de widescreen).
+  projeção/viewport; builds Direct3D 8 fazem o mesmo através do wrapper
+  `d3d8to9` (varejo russo, demo americana), com a ressalva de culling do hook.
+  A build de varejo Direct3D 8 do Obscure 2 não pode usar a correção, e o
+  Obscure 2 mantém o mundo em 4:3 (veja a seção de widescreen).
 
 ---
 

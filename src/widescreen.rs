@@ -465,10 +465,29 @@ pub fn report_engine() {
         && !ENGINE_FAIL_LOGGED.swap(true, Ordering::SeqCst)
     {
         ctx.log_line(
-            "widescreen: engine patch not applied (unknown build); falling back to the Direct3D9 hook"
+            "widescreen: engine patch not applied (unknown build); trying the Direct3D9 hook (Direct3D 8 builds need the d3d8to9 wrapper)"
                 .to_string(),
         );
     }
+}
+
+/// Locate the `Direct3DCreate9` IAT slot: the main executable of a native
+/// Direct3D 9 build, or the d3d8to9 wrapper (`d3d8.dll`) on a Direct3D 8
+/// build. The wrapper imports d3d9.dll by name, so patching its slot makes
+/// the generic projection hook work on the retail Russian release and the
+/// demo without an engine-native patch set.
+unsafe fn find_create9_slot() -> Option<*mut usize> {
+    let main = GetModuleHandleW(std::ptr::null()) as usize;
+    if let Some(slot) = super::find_iat_slot(main, "d3d9.dll", &["Direct3DCreate9"]) {
+        return Some(slot);
+    }
+    let d3d8 = GetModuleHandleW(super::wide("d3d8.dll").as_ptr()) as usize;
+    if d3d8 != 0 {
+        if let Some(slot) = super::find_iat_slot(d3d8, "d3d9.dll", &["Direct3DCreate9"]) {
+            return Some(slot);
+        }
+    }
+    None
 }
 
 /// Install the `Direct3DCreate9` IAT hook. Safe to call repeatedly: returns
@@ -477,12 +496,7 @@ pub unsafe fn install() -> bool {
     if INSTALLED.load(Ordering::Acquire) {
         return true;
     }
-    let base = GetModuleHandleW(std::ptr::null()) as usize;
-    if base == 0 {
-        FAILED.store(true, Ordering::Relaxed);
-        return false;
-    }
-    let Some(slot) = super::find_iat_slot(base, "d3d9.dll", &["Direct3DCreate9"]) else {
+    let Some(slot) = find_create9_slot() else {
         FAILED.store(true, Ordering::Relaxed);
         return false;
     };
@@ -537,7 +551,7 @@ pub fn report() {
         }
     } else if FAILED.load(Ordering::Relaxed) && !FAIL_LOGGED.swap(true, Ordering::SeqCst) {
         ctx.log_line(
-            "widescreen: NOT installed (d3d9.dll!Direct3DCreate9 not found in the IAT)"
+            "widescreen: NOT installed (Direct3DCreate9 not found in the IAT; Direct3D 8 builds need the d3d8to9 wrapper)"
                 .to_string(),
         );
     }

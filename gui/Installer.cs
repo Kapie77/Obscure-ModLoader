@@ -20,7 +20,7 @@ namespace ObscureModLoader
 {
     internal static class Program
     {
-        public const string Version = "v1.4.2";
+        public const string Version = "v1.4.3";
 
         [STAThread]
         private static int Main(string[] args)
@@ -781,9 +781,11 @@ namespace ObscureModLoader
                 log.AppendLine("Config: " + ini);
             }
 
-            // Obscure 1 is supported on both the Steam (Direct3D 9) and the
+            // Obscure 1 is supported on the Steam (Direct3D 9) and the
             // R.G. Mechanics retail (Direct3D 8) builds through the
-            // engine-native patch. Other games need the Direct3D 9 hook.
+            // engine-native patch. Native Direct3D 8 builds without a patch
+            // profile (Russian retail, US demo) use the same option through
+            // the d3d8to9 wrapper below. Other games need the Direct3D 9 hook.
             // Without an explicit value (command line) keep the ini setting.
             bool wide = widescreen ?? GetWidescreen(game);
             bool isObscure1 = FindFile(game, "Obscure.exe") != null;
@@ -1428,7 +1430,7 @@ namespace ObscureModLoader
                 chkWide.Checked = false;
             }
 
-            // The wrapper only makes sense for the Direct3D 8 retail build of
+            // The wrapper only makes sense for the Direct3D 8 builds of
             // Obscure 1; the Steam build already imports D3D9.
             bool wrapAvailable = hasExe && kind == "obscure1"
                 && Installer.UsesD3D8(Installer.GameExe(path));
