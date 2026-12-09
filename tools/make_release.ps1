@@ -13,6 +13,8 @@
         dist/dinput8.dll              Windows Vista/7/8/10/11 build
         dist/dinput8_xp.dll           Windows XP build (SafeDisc retail)
         dist/xpcompat.dll             XP shim required by dinput8_xp.dll
+        dist/d3d8.dll                 d3d8to9 wrapper (Obscure 1 retail, optional)
+        dist/d3d8to9-LICENSE.txt      BSD 2-Clause license of d3d8to9
         gui/icon.png
         tools/detect-game.ps1
         tools/detect-game.sh
@@ -28,7 +30,7 @@
     .\tools\make_release.ps1 -Version 1.4.1 -OutDir C:\Users\User\Downloads
 #>
 param(
-    [string]$Version = "1.4.1",
+    [string]$Version = "1.4.2",
     [string]$OutDir = (Split-Path -Parent $PSScriptRoot)
 )
 
@@ -47,6 +49,8 @@ $files = @(
     "dist/dinput8.dll",
     "dist/dinput8_xp.dll",
     "dist/xpcompat.dll",
+    "dist/d3d8.dll",
+    "dist/d3d8to9-LICENSE.txt",
     "gui/icon.png",
     "docs/gui.png",
     "tools/detect-game.ps1",

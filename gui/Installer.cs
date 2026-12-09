@@ -29,6 +29,7 @@ namespace ObscureModLoader
             bool uninstall = false;
             bool removeMods = false;
             bool? widescreen = null;
+            bool? wrapper = null;
             string gamePath = null;
             string resultFile = null;
             string screenshot = null;
@@ -41,6 +42,8 @@ namespace ObscureModLoader
                 else if (a == "--remove-mods") removeMods = true;
                 else if (a == "--widescreen") widescreen = true;
                 else if (a == "--no-widescreen") widescreen = false;
+                else if (a == "--wrapper") wrapper = true;
+                else if (a == "--no-wrapper") wrapper = false;
                 else if (a == "--game-path" && i + 1 < args.Length) gamePath = args[++i];
                 else if (a.StartsWith("--game-path=")) gamePath = a.Substring(12);
                 else if (a == "--result" && i + 1 < args.Length) resultFile = args[++i];
@@ -50,7 +53,7 @@ namespace ObscureModLoader
             }
 
             if (install || uninstall)
-                return RunHeadless(install, gamePath, removeMods, widescreen, resultFile);
+                return RunHeadless(install, gamePath, removeMods, widescreen, wrapper, resultFile);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -61,7 +64,7 @@ namespace ObscureModLoader
         }
 
         private static int RunHeadless(bool install, string gamePath, bool removeMods,
-            bool? widescreen, string resultFile)
+            bool? widescreen, bool? wrapper, string resultFile)
         {
             StringBuilder log = new StringBuilder();
             int code = 0;
@@ -71,7 +74,7 @@ namespace ObscureModLoader
                 if (string.IsNullOrEmpty(game)) game = GameLocator.Find();
                 if (string.IsNullOrEmpty(game))
                     throw new Exception("Could not find a game folder. Use --game-path to point to it.");
-                if (install) Installer.Install(game, widescreen, log);
+                if (install) Installer.Install(game, widescreen, wrapper, log);
                 else Installer.Uninstall(game, removeMods, log);
             }
             catch (Exception ex)
@@ -491,19 +494,15 @@ namespace ObscureModLoader
         }
 
         /// <summary>
-        /// True when the executable imports Direct3D 9 (the Steam builds).
-        /// Obscure 1 is supported through an engine-native patch on both
-        /// Direct3D 9 and Direct3D 8, so it does not need this check. The
-        /// R.G. Mechanics retail build of Obscure 2 imports d3d8.dll and has
-        /// no widescreen support.
+        /// True when the executable imports the given DLL (ASCII import name).
         /// </summary>
-        public static bool UsesD3D9(string exe)
+        public static bool ImportsDll(string exe, string dll)
         {
             if (string.IsNullOrEmpty(exe)) return false;
             try
             {
                 byte[] haystack = File.ReadAllBytes(exe);
-                byte[] needle = Encoding.ASCII.GetBytes("d3d9.dll");
+                byte[] needle = Encoding.ASCII.GetBytes(dll);
                 for (int i = 0; i <= haystack.Length - needle.Length; i++)
                 {
                     int j = 0;
@@ -513,6 +512,24 @@ namespace ObscureModLoader
             }
             catch { }
             return false;
+        }
+
+        /// <summary>
+        /// True when the executable imports Direct3D 9 (the Steam builds).
+        /// Obscure 1 is supported through an engine-native patch on both
+        /// Direct3D 9 and Direct3D 8, so it does not need this check. The
+        /// R.G. Mechanics retail build of Obscure 2 imports d3d8.dll and has
+        /// no widescreen support.
+        /// </summary>
+        public static bool UsesD3D9(string exe)
+        {
+            return ImportsDll(exe, "d3d9.dll");
+        }
+
+        /// <summary>True when the executable imports Direct3D 8 (retail builds).</summary>
+        public static bool UsesD3D8(string exe)
+        {
+            return ImportsDll(exe, "d3d8.dll");
         }
 
         /// <summary>
@@ -614,7 +631,109 @@ namespace ObscureModLoader
             throw new Exception("dinput8.dll was not found next to ObscureModLoader.exe (expected in dist\\dinput8.dll).");
         }
 
-        public static void Install(string game, bool? widescreen, StringBuilder log)
+        /// <summary>
+        /// Optional d3d8to9 wrapper bundled next to the installer, or null.
+        /// </summary>
+        public static string FindWrapperDll()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] candidates = new string[]
+            {
+                Path.Combine(dir, "d3d8.dll"),
+                Path.Combine(dir, "dist", "d3d8.dll")
+            };
+            foreach (string c in candidates)
+                if (File.Exists(c)) return c;
+
+            DirectoryInfo parent = Directory.GetParent(dir.TrimEnd('\\'));
+            if (parent != null)
+            {
+                string p = Path.Combine(parent.FullName, "dist", "d3d8.dll");
+                if (File.Exists(p)) return p;
+            }
+            return null;
+        }
+
+        private const string WrapperMarkerSuffix = ".modloader";
+        private const string WrapperBackupSuffix = ".modloader-bak";
+
+        /// <summary>True when this tool installed the d3d8to9 wrapper here.</summary>
+        public static bool IsWrapperInstalled(string game)
+        {
+            if (string.IsNullOrEmpty(game)) return false;
+            return File.Exists(Path.Combine(game, "d3d8.dll" + WrapperMarkerSuffix));
+        }
+
+        private static void InstallWrapper(string game, StringBuilder log)
+        {
+            string src = FindWrapperDll();
+            if (src == null)
+            {
+                log.AppendLine("D3D9 wrapper: d3d8.dll not found next to the installer (skipped).");
+                return;
+            }
+
+            string dst = Path.Combine(game, "d3d8.dll");
+            string marker = dst + WrapperMarkerSuffix;
+            string backup = dst + WrapperBackupSuffix;
+
+            if (File.Exists(dst) && !FilesEqual(src, dst) && !File.Exists(backup))
+            {
+                File.Copy(dst, backup, true);
+                log.AppendLine("Wrapper backup: " + backup);
+            }
+            if (!File.Exists(dst) || !FilesEqual(src, dst))
+            {
+                File.Copy(src, dst, true);
+                log.AppendLine("D3D9 wrapper: " + dst + " (d3d8to9)");
+            }
+            else
+            {
+                log.AppendLine("D3D9 wrapper: already in place");
+            }
+
+            File.WriteAllText(marker,
+                "d3d8to9 1.9.2 (crosire) - BSD 2-Clause\r\n" +
+                "https://github.com/crosire/d3d8to9\r\n",
+                new UTF8Encoding(false));
+        }
+
+        private static void UninstallWrapper(string game, StringBuilder log)
+        {
+            string dst = Path.Combine(game, "d3d8.dll");
+            string marker = dst + WrapperMarkerSuffix;
+            string backup = dst + WrapperBackupSuffix;
+            if (!File.Exists(marker))
+            {
+                if (File.Exists(dst))
+                    log.AppendLine("Kept:    " + dst + " (not installed by this tool)");
+                return;
+            }
+
+            string src = FindWrapperDll();
+            bool ours = !File.Exists(dst) || File.Exists(backup)
+                || (src != null && FilesEqual(src, dst));
+            if (File.Exists(dst))
+            {
+                if (ours)
+                {
+                    File.Delete(dst);
+                    log.AppendLine("Removed: " + dst);
+                }
+                else
+                {
+                    log.AppendLine("Kept:    " + dst + " (changed after install)");
+                }
+            }
+            if (File.Exists(backup) && !File.Exists(dst))
+            {
+                File.Move(backup, dst);
+                log.AppendLine("Restored backup: " + dst);
+            }
+            File.Delete(marker);
+        }
+
+        public static void Install(string game, bool? widescreen, bool? wrapper, StringBuilder log)
         {
             game = TrimDir(game);
             if (!IsGameDir(game))
@@ -681,6 +800,17 @@ namespace ObscureModLoader
                 log.AppendLine("Widescreen fix: " + (wide ? "on (16:9)" : "off"));
             }
 
+            // The retail Direct3D 8 builds of Obscure 1 present through the
+            // legacy d3d8thk path, which stutters on modern Windows. The
+            // optional d3d8to9 wrapper (crosire, BSD 2-Clause) converts the
+            // D3D8 calls to D3D9 at runtime. It is only copied for the
+            // Direct3D 8 Obscure 1 build; Steam builds already import D3D9.
+            bool d3d8Retail = isObscure1 && UsesD3D8(GameExe(game));
+            if (wrapper == true && !d3d8Retail)
+                log.AppendLine("D3D9 wrapper: not needed for this build.");
+            if (d3d8Retail && (wrapper ?? true))
+                InstallWrapper(game, log);
+
             log.AppendLine();
             log.AppendLine("Installed successfully.");
             log.AppendLine("Each subfolder of the ~mods folder is a mod. Restart the game");
@@ -717,6 +847,8 @@ namespace ObscureModLoader
                     log.AppendLine("Restored backup: " + restored);
                 }
             }
+
+            UninstallWrapper(game, log);
 
             string mods = FindDir(game, "~mods");
             if (mods == null)
@@ -806,6 +938,8 @@ namespace ObscureModLoader
         private readonly Button btnMods;
         private readonly CheckBox chkRemove;
         private readonly CheckBox chkWide;
+        private readonly CheckBox chkWrap;
+        private readonly ToolTip tips;
 
         private readonly Rectangle closeZone;
         private readonly Rectangle linkZone;
@@ -898,7 +1032,7 @@ namespace ObscureModLoader
 
             chkRemove = new CheckBox();
             chkRemove.Text = "also delete the ~mods folder (all mods)";
-            chkRemove.SetBounds(S(58), S(392), S(420), S(22));
+            chkRemove.SetBounds(S(58), S(392), S(400), S(22));
             chkRemove.FlatStyle = FlatStyle.Flat;
             chkRemove.BackColor = colBg;
             chkRemove.ForeColor = colMuted;
@@ -907,12 +1041,26 @@ namespace ObscureModLoader
 
             chkWide = new CheckBox();
             chkWide.Text = "Widescreen fix (16:9)";
-            chkWide.SetBounds(S(500), S(392), S(340), S(22));
+            chkWide.SetBounds(S(470), S(392), S(200), S(22));
             chkWide.FlatStyle = FlatStyle.Flat;
             chkWide.BackColor = colBg;
             chkWide.ForeColor = colMuted;
             chkWide.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
             chkWide.Cursor = Cursors.Hand;
+
+            chkWrap = new CheckBox();
+            chkWrap.Text = "D3D8 -> D3D9 wrapper";
+            chkWrap.SetBounds(S(680), S(392), S(200), S(22));
+            chkWrap.FlatStyle = FlatStyle.Flat;
+            chkWrap.BackColor = colBg;
+            chkWrap.ForeColor = colMuted;
+            chkWrap.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
+            chkWrap.Cursor = Cursors.Hand;
+
+            tips = new ToolTip();
+            tips.SetToolTip(chkWrap,
+                "Adds d3d8to9 (crosire, BSD 2-Clause). Fixes the stutter of the " +
+                "Direct3D 8 retail build. Not needed for the Steam build.");
 
             Panel logPanel = new Panel();
             logPanel.SetBounds(logPanelRect.X, logPanelRect.Y, logPanelRect.Width, logPanelRect.Height);
@@ -935,7 +1083,7 @@ namespace ObscureModLoader
             txtLog.SetBounds(S(9), S(7), S(766), S(84));
             logPanel.Controls.Add(txtLog);
 
-            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, chkWide, logPanel });
+            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, chkWide, chkWrap, logPanel });
 
             // Vista+ hint shown inside the empty path field (ignored on XP).
             Program.SendMessage(txtPath.Handle, 0x1501, (IntPtr)1,
@@ -1280,6 +1428,21 @@ namespace ObscureModLoader
                 chkWide.Checked = false;
             }
 
+            // The wrapper only makes sense for the Direct3D 8 retail build of
+            // Obscure 1; the Steam build already imports D3D9.
+            bool wrapAvailable = hasExe && kind == "obscure1"
+                && Installer.UsesD3D8(Installer.GameExe(path));
+            chkWrap.Enabled = wrapAvailable;
+            if (wrapAvailable)
+            {
+                bool have = Installer.IsWrapperInstalled(path);
+                if (chkWrap.Checked != have) chkWrap.Checked = have;
+            }
+            else
+            {
+                chkWrap.Checked = false;
+            }
+
             UpdateBackground(kind);
             Invalidate();
         }
@@ -1305,7 +1468,7 @@ namespace ObscureModLoader
 
         private void SetBusy(bool busy)
         {
-            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove, chkWide })
+            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove, chkWide, chkWrap })
                 c.Enabled = !busy;
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
             if (busy)
@@ -1324,6 +1487,7 @@ namespace ObscureModLoader
 
             bool removeMods = chkRemove.Checked;
             bool widescreen = chkWide.Checked;
+            bool wrapper = chkWrap.Enabled && chkWrap.Checked;
             if (!install && removeMods)
             {
                 DialogResult answer = MessageBox.Show(
@@ -1343,13 +1507,13 @@ namespace ObscureModLoader
                 if (Installer.CanWrite(path))
                 {
                     StringBuilder sb = new StringBuilder();
-                    if (install) Installer.Install(path, widescreen, sb);
+                    if (install) Installer.Install(path, widescreen, wrapper, sb);
                     else Installer.Uninstall(path, removeMods, sb);
                     log = sb.ToString();
                 }
                 else
                 {
-                    code = RunElevated(install, path, removeMods, widescreen, out log);
+                    code = RunElevated(install, path, removeMods, widescreen, wrapper, out log);
                 }
             }
             catch (Exception ex)
@@ -1376,14 +1540,18 @@ namespace ObscureModLoader
             }
         }
 
-        private int RunElevated(bool install, string path, bool removeMods, bool widescreen, out string log)
+        private int RunElevated(bool install, string path, bool removeMods, bool widescreen, bool wrapper, out string log)
         {
             string result = Path.Combine(Path.GetTempPath(), "obscure-ml-" + Guid.NewGuid().ToString("N") + ".txt");
             StringBuilder args = new StringBuilder();
             args.Append(install ? "--install" : "--uninstall");
             args.Append(" --game-path \"").Append(path).Append("\"");
             if (!install && removeMods) args.Append(" --remove-mods");
-            if (install) args.Append(widescreen ? " --widescreen" : " --no-widescreen");
+            if (install)
+            {
+                args.Append(widescreen ? " --widescreen" : " --no-widescreen");
+                args.Append(wrapper ? " --wrapper" : " --no-wrapper");
+            }
             args.Append(" --result \"").Append(result).Append("\"");
 
             ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath, args.ToString());

@@ -6,6 +6,8 @@
 .DESCRIPTION
     The game folder is detected automatically when -GamePath is not given
     (Obscure 2 first, then Obscure 1, then Final Exam).
+    If the installer added the optional d3d8to9 wrapper to a Direct3D 8
+    Obscure 1 build, it is removed too (a previous d3d8.dll is restored).
 
 .EXAMPLE
     .\uninstall.ps1
@@ -73,6 +75,34 @@ $bak = "$dll.bak"
 if (Test-Path $bak) {
     Move-Item $bak $dll -Force
     Write-Host "Backup restored: $dll" -ForegroundColor Green
+}
+
+# Optional d3d8to9 wrapper, marked by the installer only for the
+# Direct3D 8 retail build of Obscure 1.
+$wrapDst = Join-Path $GamePath "d3d8.dll"
+$wrapMarker = "$wrapDst.modloader"
+$wrapBak = "$wrapDst.modloader-bak"
+if (Test-Path $wrapMarker) {
+    $wrapSrc = Join-Path $root "dist\d3d8.dll"
+    $ours = $true
+    if ((Test-Path $wrapDst) -and -not (Test-Path $wrapBak) -and (Test-Path $wrapSrc)) {
+        try { $ours = (Get-FileHash $wrapDst).Hash -eq (Get-FileHash $wrapSrc).Hash } catch { $ours = $true }
+    }
+    if (Test-Path $wrapDst) {
+        if ($ours) {
+            Remove-Item $wrapDst -Force
+            Write-Host "Removed: $wrapDst" -ForegroundColor Green
+        } else {
+            Write-Host "Kept:    $wrapDst (changed after install)" -ForegroundColor Yellow
+        }
+    }
+    if ((Test-Path $wrapBak) -and -not (Test-Path $wrapDst)) {
+        Move-Item $wrapBak $wrapDst -Force
+        Write-Host "Backup restored: $wrapDst" -ForegroundColor Green
+    }
+    Remove-Item $wrapMarker -Force
+} elseif (Test-Path $wrapDst) {
+    Write-Host "Kept:    $wrapDst (not installed by this tool)" -ForegroundColor Yellow
 }
 
 # Windows XP support files (only present when the XP-compatible DLL was used).

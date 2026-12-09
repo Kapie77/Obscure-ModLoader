@@ -75,6 +75,11 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
   Obscure 1, Steam and R.G. Mechanics retail (off by default; disabled for Final
   Exam and for the Direct3D 8 Obscure 2 retail build; see the
   [widescreen notes](#widescreen-169));
+- **D3D8 -> D3D9 wrapper** installs `d3d8to9` (crosire, BSD 2-Clause) only for
+  the Direct3D 8 R.G. Mechanics build of Obscure 1, fixing the stutter of the
+  legacy `d3d8thk` path on modern Windows (see the
+  [wrapper notes](#stutter-on-the-direct3d-8-retail-build)). It is greyed out
+  for the Steam build, which already imports Direct3D 9;
 - **Uninstall** removes the DLL and keeps `~mods` (tick the checkbox to delete
   the mods too);
 - **Open ~mods** opens the mods folder.
@@ -110,6 +115,10 @@ to point somewhere else:
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure"
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Final Exam"
 ```
+
+For the Direct3D 8 R.G. Mechanics build of Obscure 1 the script also copies the
+optional `dist\d3d8.dll` (d3d8to9) next to the game; use `-NoWrapper` to skip it.
+On Windows XP and in the Linux installers the wrapper is not used.
 
 To uninstall:
 
@@ -447,6 +456,31 @@ Notes:
   exactly as before and the log shows `widescreen: engine patch not applied ...`
   and/or `widescreen: NOT installed ...`;
 - command-line installs accept `--widescreen` and `--no-widescreen`.
+
+### Stutter on the Direct3D 8 retail build
+
+The R.G. Mechanics retail build of Obscure 1 renders through Direct3D 8 and
+reaches the GPU through the legacy `d3d8thk` path, which stutters and hitches on
+modern Windows — running, turning or opening a room could drop frames even
+though the frame time was otherwise fine. The engine-native widescreen fix was
+measured separately and does not cause it.
+
+The optional **D3D8 -> D3D9 wrapper** checkbox copies `d3d8to9` 1.9.2 by Patrick
+Mours (crosire) as `d3d8.dll` next to `Obscure.exe`. The wrapper converts the
+Direct3D 8 calls to Direct3D 9, which is what the Steam build already does
+natively. In-game present timing then stays at 60 fps (vsync) without sustained
+drops.
+
+- it is only handled for the Direct3D 8 build of **Obscure 1**; the Steam build
+  and Obscure 2 are untouched (Obscure 2 keeps its own `d3d8.dll`/wrapper, if
+  any);
+- the installer writes `d3d8.dll.modloader` next to it, so **Uninstall** removes
+  only the copy it added; an existing `d3d8.dll` is backed up to
+  `d3d8.dll.modloader-bak` and restored on uninstall;
+- command-line installs use `-NoWrapper` to skip it, and `--no-wrapper` for the
+  GUI's headless mode; Linux/Proton installs do not ship it;
+- license: BSD 2-Clause, see `dist\d3d8to9-LICENSE.txt`
+  ([github.com/crosire/d3d8to9](https://github.com/crosire/d3d8to9)).
 
 ---
 
@@ -912,6 +946,8 @@ build.sh            cross-compiles for 32-bit Windows (Linux, mingw-w64)
 dist/dinput8.dll    ready-made DLL (no build needed)
 dist/dinput8_xp.dll ready-made XP-compatible DLL (Chinese retail / SafeDisc)
 dist/xpcompat.dll   XP shim required by dinput8_xp.dll
+dist/d3d8.dll       d3d8to9 wrapper for the Direct3D 8 Obscure 1 retail build
+dist/d3d8to9-LICENSE.txt  BSD 2-Clause license of d3d8to9
 xpcompat/xpcompat.c XP shim source (no C runtime, forwards to KERNEL32)
 tools/build_xp.ps1  builds dist/dinput8_xp.dll + dist/xpcompat.dll
 tools/patch_xp_imports.py  redirects the DLL's KERNEL32 imports to xpcompat

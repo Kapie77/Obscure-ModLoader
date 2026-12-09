@@ -9,6 +9,8 @@
     If the source code is present (Cargo.toml) and cargo is installed, it builds
     and installs the fresh DLL. Otherwise it uses the prebuilt dist\dinput8.dll
     (the release ZIP case, no Rust needed).
+    For the Direct3D 8 retail build of Obscure 1 the optional d3d8to9 wrapper
+    (dist\d3d8.dll) is installed as well; use -NoWrapper to skip it.
 
 .EXAMPLE
     .\install.ps1
@@ -19,7 +21,8 @@
 #>
 param(
     [string]$GamePath = "",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$NoWrapper
 )
 
 $ErrorActionPreference = "Stop"
@@ -149,6 +152,51 @@ if ($isXp) {
         throw "xpcompat.dll was not found in dist. It is required by the XP-compatible dinput8.dll."
     }
     Copy-Item $shim $xpShim -Force
+}
+
+# Optional d3d8to9 wrapper for the Direct3D 8 retail build of Obscure 1.
+# Skipped on Windows XP (the SafeDisc Chinese build keeps its native path) and
+# not used by the Linux/Proton installers.
+function Test-ImportsDll([string]$exe, [string]$dll) {
+    if (-not $exe -or -not (Test-Path $exe)) { return $false }
+    $bytes = [System.IO.File]::ReadAllBytes($exe)
+    $needle = [System.Text.Encoding]::ASCII.GetBytes($dll)
+    $last = $bytes.Length - $needle.Length
+    for ($i = 0; $i -le $last; $i++) {
+        $j = 0
+        while ($j -lt $needle.Length -and $bytes[$i + $j] -eq $needle[$j]) { $j++ }
+        if ($j -eq $needle.Length) { return $true }
+    }
+    return $false
+}
+
+$exe = $null
+foreach ($name in @("Obscure.exe", "obscure.exe")) {
+    $candidate = Join-Path $GamePath $name
+    if (Test-Path $candidate) { $exe = $candidate; break }
+}
+$wrapperSrc = Join-Path $root "dist\d3d8.dll"
+if ($gameLabel -eq "Obscure 1" -and -not $isXp -and $exe -and (Test-ImportsDll $exe "d3d8.dll")) {
+    if ($NoWrapper) {
+        Write-Host "==> D3D9 wrapper skipped (-NoWrapper)." -ForegroundColor Yellow
+    } elseif (-not (Test-Path $wrapperSrc)) {
+        Write-Host "==> d3d8.dll (d3d8to9) not found in dist; skipping the wrapper." -ForegroundColor Yellow
+    } else {
+        $wrapDst = Join-Path $GamePath "d3d8.dll"
+        $wrapBak = "$wrapDst.modloader-bak"
+        if ((Test-Path $wrapDst) -and -not (Test-Path $wrapBak)) {
+            $same = $false
+            try { $same = (Get-FileHash $wrapDst).Hash -eq (Get-FileHash $wrapperSrc).Hash } catch { }
+            if (-not $same) {
+                Write-Host "==> Backing up the existing d3d8.dll..." -ForegroundColor Yellow
+                Copy-Item $wrapDst $wrapBak -Force
+            }
+        }
+        Copy-Item $wrapperSrc $wrapDst -Force
+        "d3d8to9 1.9.2 (crosire) - BSD 2-Clause`r`nhttps://github.com/crosire/d3d8to9`r`n" |
+            Set-Content -Encoding ASCII "$wrapDst.modloader"
+        Write-Host "==> D3D8 -> D3D9 wrapper installed (d3d8to9, fixes retail stutter)." -ForegroundColor Cyan
+    }
 }
 
 $mods = Join-Path $GamePath "~mods"

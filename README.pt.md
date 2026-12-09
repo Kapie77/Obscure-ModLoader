@@ -74,6 +74,11 @@ Dê um duplo clique em **`ObscureModLoader.exe`** (ZIP do release ou repositóri
   Obscure 1, Steam e varejo R.G. Mechanics (desligada por padrão; desabilitada
   no Final Exam e na build de varejo Direct3D 8 do Obscure 2; veja as
   [observações de widescreen](#widescreen-169));
+- **D3D8 -> D3D9 wrapper** instala o `d3d8to9` (crosire, BSD 2-Clause) somente na
+  build Direct3D 8 da R.G. Mechanics do Obscure 1, eliminando o engasgo do
+  caminho legado `d3d8thk` no Windows moderno (veja as
+  [observações do wrapper](#engasgo-na-build-de-varejo-direct3d-8)). Fica
+  desabilitado na build da Steam, que já importa Direct3D 9;
 - **Uninstall** remove a DLL e mantém a `~mods` (marque a caixa para apagar os
   mods também);
 - **Open ~mods** abre a pasta de mods.
@@ -110,6 +115,10 @@ para apontar outro caminho:
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Obscure"
 .\install.ps1 -GamePath "D:\Steam\steamapps\common\Final Exam"
 ```
+
+Na build Direct3D 8 da R.G. Mechanics do Obscure 1 o script também copia a
+`dist\d3d8.dll` opcional (d3d8to9) para a pasta do jogo; use `-NoWrapper` para
+pular. No Windows XP e nos instaladores para Linux o wrapper não é usado.
 
 Para desinstalar:
 
@@ -452,6 +461,31 @@ Observações:
   roda exatamente como antes e o log mostra `widescreen: engine patch not
   applied ...` e/ou `widescreen: NOT installed ...`;
 - instalações por linha de comando aceitam `--widescreen` e `--no-widescreen`.
+
+### Engasgo na build de varejo Direct3D 8
+
+A build de varejo da R.G. Mechanics do Obscure 1 renderiza em Direct3D 8 e chega
+à GPU pelo caminho legado `d3d8thk`, que engasga no Windows moderno — correr,
+virar ou abrir uma sala podia perder frames mesmo com o tempo de quadro normal.
+A correção nativa de widescreen foi medida separadamente e não é a causa.
+
+A caixa opcional **D3D8 -> D3D9 wrapper** copia o `d3d8to9` 1.9.2 de Patrick
+Mours (crosire) como `d3d8.dll` ao lado do `Obscure.exe`. O wrapper converte as
+chamadas Direct3D 8 para Direct3D 9, que é o que a build da Steam já faz
+nativamente. A apresentação em jogo então fica em 60 fps (vsync) sem quedas
+sustentadas.
+
+- só é tratado na build Direct3D 8 do **Obscure 1**; a build da Steam e o
+  Obscure 2 não são tocados (o Obscure 2 mantém o `d3d8.dll`/wrapper dele, se
+  houver);
+- o instalador grava `d3d8.dll.modloader` ao lado, então o **Uninstall** remove
+  só a cópia que ele adicionou; um `d3d8.dll` existente é copiado para
+  `d3d8.dll.modloader-bak` e restaurado na desinstalação;
+- a instalação por linha de comando usa `-NoWrapper` para pular e `--no-wrapper`
+  no modo headless da GUI; os instaladores para Linux/Proton não incluem o
+  wrapper;
+- licença: BSD 2-Clause, veja `dist\d3d8to9-LICENSE.txt`
+  ([github.com/crosire/d3d8to9](https://github.com/crosire/d3d8to9)).
 
 ---
 
@@ -925,6 +959,8 @@ build.sh            compila cross para Windows 32-bit (Linux, mingw-w64)
 dist/dinput8.dll    DLL pronta para Vista ou mais novo (não precisa compilar)
 dist/dinput8_xp.dll DLL pronta compatível com XP (varejo chinês / SafeDisc)
 dist/xpcompat.dll   shim de XP exigido pela dinput8_xp.dll
+dist/d3d8.dll       wrapper d3d8to9 para a build de varejo Direct3D 8 do Obscure 1
+dist/d3d8to9-LICENSE.txt  licença BSD 2-Clause do d3d8to9
 xpcompat/xpcompat.c fonte do shim de XP (sem CRT, encaminha para KERNEL32)
 tools/build_xp.ps1  gera dist/dinput8_xp.dll + dist/xpcompat.dll
 tools/patch_xp_imports.py  redireciona os imports de KERNEL32 da DLL para o xpcompat
