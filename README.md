@@ -429,8 +429,8 @@ horizontal one grows to fill the screen.
 The engine-native fix originates in **Killer-M's community widescreen patch**.
 The patch sites and engine semantics come from that work; the code in this
 loader is an independent implementation (our own instruction sequences, runtime
-allocation and address handling), with credit to Killer-M in the release notes.
-On Obscure 1 the Steam build unlocks its internal 3D frame to the back buffer;
+allocation and address handling), with credit to Killer-M. On Obscure 1 the
+Steam build unlocks its internal 3D frame to the back buffer;
 the R.G. Mechanics retail build (also shipped unchanged by GOG) already draws
 the frame at full width. Both pin the vertical FOV to the 4:3 reference,
 recompute the horizontal FOV from the real aspect, and keep pre-rendered videos

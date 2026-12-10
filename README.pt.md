@@ -432,9 +432,9 @@ A correção nativa do motor tem origem no **patch de widescreen da comunidade,
 do Killer-M**. Os pontos de patch e a semântica do motor vêm desse trabalho; o
 código deste loader é uma implementação independente (sequências de instruções,
 alocação em tempo de execução e tratamento de endereços próprios), com o crédito
-ao Killer-M nas notas da versão. No Obscure 1 a build da Steam libera o quadro 3D
-interno para o back buffer; a build de varejo da R.G. Mechanics (que o GOG traz
-sem alterações) já desenha o quadro em largura total. Nas duas o FOV vertical é
+ao Killer-M. No Obscure 1 a build da Steam libera o quadro 3D interno para o
+back buffer; a build de varejo da R.G. Mechanics (que o GOG traz sem alterações)
+já desenha o quadro em largura total. Nas duas o FOV vertical é
 travado na referência 4:3, o FOV horizontal é recalculado a partir do aspecto
 real e os vídeos pré-renderizados continuam em 4:3. Como o FOV horizontal também
 alimenta o frustum de culling do motor, os objetos das faixas laterais deixam de
