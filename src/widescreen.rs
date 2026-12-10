@@ -179,8 +179,12 @@ struct CodePatch {
 
 /// One recognised build and the exact patch set that belongs to it.
 struct EngineProfile {
+    /// Game this build belongs to.
+    game: super::Game,
     /// Short build name used in the loader log.
     name: &'static str,
+    /// Short description of what the patch set does, appended to the log.
+    note: &'static str,
     patches: &'static [CodePatch],
     /// Code caves: `(va, bytes)`, written after the patches are verified.
     caves: &'static [(usize, &'static [u8])],
@@ -289,18 +293,101 @@ const CAVE_RETAIL_FMV: &[u8] = &[
     0xD8, 0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00, 0xE9, 0x5E, 0x9B, 0xF5, 0xFF,
 ];
 
+// --- Obscure 2 (Steam, Direct3D 9) ----------------------------------------
+//
+// The same Killer-M fix, ported to the Steam build. The function layout and
+// constants are identical to the build the community patch was made for, so
+// the patch set and both code caves are byte-for-byte the same; only the build
+// is identified separately. The HUD cave keeps the interface anchored to the
+// 4:3 reference height so it does not grow with the wider back buffer.
+
+/// `[Unlock aspect ratio]`: never clamp the internal frame to the old aspect.
+/// The original `jp` skips the "store 1.0" path for narrow aspects.
+const O2_PATCH_UNLOCK: CodePatch = CodePatch {
+    va: 0x005E_E995,
+    original: &[0x7A, 0x05],
+    patched: &[0x90, 0x90],
+};
+
+/// `[Lock VFOV to 4/3 aspect]`: replace width/height with the constant 4/3 in
+/// the stack slot used by the vertical-FOV calculation, then let the original
+/// `fdiv`/`fstp` tail run.
+const O2_PATCH_VFOV: CodePatch = CodePatch {
+    va: 0x005D_3DA5,
+    original: &[
+        0xDB, 0x44, 0x24, 0x0C, 0xDA, 0x74, 0x24, 0x10, 0xD9, 0x5C, 0x24, 0x0C, 0xD8, 0x74,
+        0x24, 0x0C, 0xD9, 0x5C, 0x24, 0x0C,
+    ],
+    patched: &[
+        0xC7, 0x44, 0xE4, 0x0C, 0xAB, 0xAA, 0xAA, 0x3F, 0x90, 0x90, 0x90, 0x90, 0xD8, 0x74,
+        0x24, 0x0C, 0xD9, 0x5C, 0x24, 0x0C,
+    ],
+};
+
+/// `[Calc HFOV]`: jump to the aspect guard at the end of the cave.
+const O2_PATCH_HFOV: CodePatch = CodePatch {
+    va: 0x005D_59B9,
+    original: &[0xDD, 0x05, 0xA0, 0x32, 0x68, 0x00],
+    patched: &[0xE9, 0xEE, 0xB9, 0x07, 0x00, 0x90],
+};
+
+/// `[Stretched HUD]`: jump to the HUD cave.
+const O2_PATCH_HUD: CodePatch = CodePatch {
+    va: 0x004C_23D2,
+    original: &[0xDB, 0x80, 0x80, 0x01, 0x00, 0x00],
+    patched: &[0xE9, 0xE9, 0xEF, 0x18, 0x00, 0x90],
+};
+
+const O2_PATCHES: &[CodePatch] = &[
+    O2_PATCH_UNLOCK,
+    O2_PATCH_VFOV,
+    O2_PATCH_HFOV,
+    O2_PATCH_HUD,
+];
+
+/// `[Calc HFOV]` cave (Steam Obscure 2): recompute the horizontal FOV from the
+/// back-buffer aspect (`renderer+0x188`/`+0x18C`), with the original scaling as
+/// the fallback for an aspect below 0.3.
+const CAVE_O2_HFOV_VA: usize = 0x0065_136E;
+const CAVE_O2_HFOV: &[u8] = &[
+    0xDC, 0x0D, 0xA0, 0x32, 0x68, 0x00, 0xD9, 0xF2, 0xDD, 0xD8, 0xD8, 0x0D, 0xAC, 0x28, 0x65, 0x00,
+    0xA1, 0x68, 0x30, 0x6C, 0x00, 0x8B, 0x80, 0x8C, 0x03, 0x00, 0x00, 0xDB, 0x80, 0x88, 0x01, 0x00,
+    0x00, 0xDA, 0xB0, 0x8C, 0x01, 0x00, 0x00, 0xDE, 0xC9, 0xD9, 0xE8, 0xD9, 0xF3, 0xDC, 0x35, 0xA0,
+    0x32, 0x68, 0x00, 0xDD, 0x05, 0xA0, 0x32, 0x68, 0x00, 0xE9, 0x13, 0x46, 0xF8, 0xFF, 0x81, 0x79,
+    0x0C, 0x9A, 0x99, 0x99, 0x3E, 0x7D, 0xB9, 0xDD, 0x05, 0xA0, 0x32, 0x68, 0x00, 0xE9, 0xFF, 0x45,
+    0xF8, 0xFF,
+];
+
+/// `[Stretched HUD]` cave (Steam Obscure 2): scale the HUD from the 4:3 reference
+/// height (`viewport height / 0.75`) instead of the widened frame width.
+///
+/// The original code reads `renderer+0x180`, which is the padded render-target
+/// width on this build (2048), not the displayed frame. The viewport height is
+/// `renderer+0x18C` (the same field the HFOV cave uses), so `height / 0.75`
+/// reconstructs the 4:3 width (1440 at 1080p) and keeps the interface at its
+/// original size no matter how wide the back buffer gets.
+const CAVE_O2_HUD_VA: usize = 0x0065_13C0;
+const CAVE_O2_HUD: &[u8] = &[
+    0xDB, 0x80, 0x8C, 0x01, 0x00, 0x00, 0xD8, 0x35, 0xAC, 0x28, 0x65, 0x00, 0xE9, 0x07, 0x10, 0xE7,
+    0xFF,
+];
+
 /// Known builds, tried in order. The first profile whose bytes all match is
 /// applied; nothing is written for any other build.
 const PROFILES: &[EngineProfile] = &[
     EngineProfile {
+        game: super::Game::Obscure1,
         name: "Steam",
+        note: "VFOV 4:3, wide HFOV/culling, FMV 4:3",
         patches: STEAM_PATCHES,
         caves: &[(CAVE_HFOV_VA, CAVE_HFOV), (CAVE_FMV_VA, CAVE_FMV)],
         padding: &[0x00],
         cave_range: (CAVE_HFOV_VA, CAVE_FMV_VA + CAVE_FMV.len()),
     },
     EngineProfile {
+        game: super::Game::Obscure1,
         name: "retail R.G. Mechanics / GOG",
+        note: "VFOV 4:3, wide HFOV/culling, FMV 4:3",
         patches: RETAIL_PATCHES,
         caves: &[
             (CAVE_RETAIL_HFOV_VA, CAVE_RETAIL_HFOV),
@@ -311,6 +398,15 @@ const PROFILES: &[EngineProfile] = &[
             CAVE_RETAIL_HFOV_VA,
             CAVE_RETAIL_FMV_VA + CAVE_RETAIL_FMV.len(),
         ),
+    },
+    EngineProfile {
+        game: super::Game::Obscure2,
+        name: "Steam (Obscure 2)",
+        note: "VFOV 4:3, wide HFOV/culling, HUD scale",
+        patches: O2_PATCHES,
+        caves: &[(CAVE_O2_HFOV_VA, CAVE_O2_HFOV), (CAVE_O2_HUD_VA, CAVE_O2_HUD)],
+        padding: &[0x00],
+        cave_range: (CAVE_O2_HFOV_VA, CAVE_O2_HUD_VA + CAVE_O2_HUD.len()),
     },
 ];
 
@@ -324,7 +420,7 @@ static ENGINE_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 /// Index into [`PROFILES`] of the patch set that landed, if any.
 static APPLIED_PROFILE: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-/// Apply the engine-native Hor+ fix for a recognised Obscure 1 build.
+/// Apply the engine-native Hor+ fix for a recognised build of `game`.
 ///
 /// Returns `true` when the whole patch set is (already) in place. Anything
 /// unexpected - a different image base, bytes that match no known profile, a
@@ -333,7 +429,7 @@ static APPLIED_PROFILE: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// simply leave the game untouched). Safe to call repeatedly; the write phases
 /// are idempotent, so an attempt made before a packer has unpacked the
 /// executable is retried on the next `DirectInput8Create`.
-pub unsafe fn apply_engine_fix() -> bool {
+pub unsafe fn apply_engine_fix(game: super::Game) -> bool {
     if ENGINE_APPLIED.load(Ordering::Acquire) {
         return true;
     }
@@ -344,7 +440,7 @@ pub unsafe fn apply_engine_fix() -> bool {
     }
 
     for (index, profile) in PROFILES.iter().enumerate() {
-        if !profile_matches(profile) {
+        if profile.game != game || !profile_matches(profile) {
             continue;
         }
         if apply_profile(profile) {
@@ -460,8 +556,12 @@ pub fn report_engine() {
             .get(APPLIED_PROFILE.load(Ordering::Relaxed))
             .map(|p| p.name)
             .unwrap_or("unknown build");
+        let note = PROFILES
+            .get(APPLIED_PROFILE.load(Ordering::Relaxed))
+            .map(|p| p.note)
+            .unwrap_or("unknown");
         ctx.log_line(format!(
-            "widescreen: engine Hor+ patch applied ({name}; VFOV 4:3, wide HFOV/culling, FMV 4:3)"
+            "widescreen: engine Hor+ patch applied ({name}; {note})"
         ));
     } else if ENGINE_FAILED.load(Ordering::Relaxed)
         && !ENGINE_FAIL_LOGGED.swap(true, Ordering::SeqCst)

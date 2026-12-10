@@ -55,10 +55,10 @@ The **R.G. Mechanics retail builds of Obscure 1 and Obscure 2** are also
 supported. Obscure 1 retail matches the existing no-frame-pointer signature
 (`hook_target: 0x0053DF70`) and reads the same `HV PackFile` archives. Obscure 2
 retail needs its own no-frame-pointer signature (`SIG_OBSCURE2_NOFP`,
-`hook_target: 0x00572760`). Both retail executables import `d3d8.dll`: the
+`hook_target: 0x00572760`). Both retail executables import `d3d8.dll`. The
 optional widescreen fix has a dedicated engine-native patch set for Obscure 1
-retail, while Obscure 2 retail still has no widescreen support (see
-[Widescreen](#widescreen-169)).
+retail and for the Obscure 2 Steam build; the Obscure 2 retail build still has
+no widescreen support (see [Widescreen](#widescreen-169)).
 
 The **Chinese retail release of Obscure 1** (SafeDisc) is supported **on
 Windows XP only, for now**, with the separate XP-compatible DLL described in
@@ -84,8 +84,9 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
 - **INSTALL** copies `dinput8.dll` and creates `~mods`;
 - **Widescreen fix (16:9)** enables the optional Hor+ projection fix for
   Obscure 1 (Steam, GOG, Russian retail and R.G. Mechanics retail, plus the US
-  demo; on the Direct3D 8 builds it needs the wrapper below; off by default;
-  disabled for Final Exam and for the Direct3D 8 Obscure 2 retail build; see the
+  demo; on the Direct3D 8 builds it needs the wrapper below) and for the
+  Obscure 2 Steam build (off by default; disabled for Final Exam and for the
+  Direct3D 8 Obscure 2 retail build; see the
   [widescreen notes](#widescreen-169));
 - **D3D8 -> D3D9 wrapper** installs `d3d8to9` (crosire, BSD 2-Clause) only for
   the Direct3D 8 builds of Obscure 1, fixing the stutter of the legacy
@@ -419,25 +420,29 @@ Exam the loader also strips the `load\`/`cache\` archive names.
 
 ## Widescreen (16:9)
 
-Obscure 1 was built around a fixed projection, so only changing the resolution
-in the game options stretches the image: the 3D scene keeps the original field
-of view and everything looks wider. The loader can optionally fix this with a
-Hor+ camera: the vertical field of view is preserved and the horizontal one
-grows to fill the screen.
+Obscure 1 and Obscure 2 were built around a fixed projection, so only changing
+the resolution in the game options stretches the image: the 3D scene keeps the
+original field of view and everything looks wider. The loader can optionally fix
+this with a Hor+ camera: the vertical field of view is preserved and the
+horizontal one grows to fill the screen.
 
-On Obscure 1 the loader applies the engine-native widescreen fix (the patch set
-from Killer-M's community fix). The Steam build unlocks its internal 3D frame to
-the back buffer; the R.G. Mechanics retail build (also shipped unchanged by GOG)
-already draws the frame at full width. Both pin the vertical FOV to the 4:3
-reference, recompute the horizontal FOV from the real aspect, and keep
-pre-rendered videos at 4:3. Because the horizontal FOV also feeds the engine's
-culling frustum, props in the extra side bands are no longer culled — chairs,
-tables and doors stay visible instead of appearing only when the player walks up
-to them. The HUD, world-item markers and darkness overlay keep their normal size
-and position.
-**Obscure 2 is not supported yet** — its Steam and retail engines keep the 3D
-world in a fixed 4:3 area even when the viewport and projection are corrected,
-so the image stays pillarboxed (see the note below).
+The loader applies the engine-native widescreen fix from Killer-M's community
+patch. On Obscure 1 the Steam build unlocks its internal 3D frame to the back
+buffer; the R.G. Mechanics retail build (also shipped unchanged by GOG) already
+draws the frame at full width. Both pin the vertical FOV to the 4:3 reference,
+recompute the horizontal FOV from the real aspect, and keep pre-rendered videos
+at 4:3. Because the horizontal FOV also feeds the engine's culling frustum, props
+in the extra side bands are no longer culled — chairs, tables and doors stay
+visible instead of appearing only when the player walks up to them. The HUD,
+world-item markers and darkness overlay keep their normal size and position.
+
+The **Obscure 2 Steam build** gets the same treatment: the frame is unlocked, the
+vertical FOV is pinned to 4:3, the horizontal FOV and the culling frustum follow
+the real aspect, and the HUD is scaled from the viewport height so it stays at
+its 4:3 size. The result is a true full-width 16:9 image for the world and the
+menus. The **Obscure 2 R.G. Mechanics retail build (Direct3D 8) is not
+supported** — its executable has no verified patch profile, so the installer
+disables the checkbox and the game keeps its original 4:3 world.
 
 This is **off by default**. Enable it with the **Widescreen fix (16:9)**
 checkbox in the installer, or by adding this line to `~mods\modloader.ini`:
@@ -450,29 +455,26 @@ Notes:
 
 - set the game itself to a 16:9 resolution (for example 1920x1080) in its video
   options; the fix uses the aspect of the current viewport;
-- on Obscure 1 the fix patches the executable in memory (no file is changed).
-  The Steam and retail (R.G. Mechanics and GOG, same executable) builds each
-  have their own verified byte signature. If no profile matches, the loader
-  falls back to the generic Direct3D 9 projection hook: on a Direct3D 9 build it
-  patches the main module, and on a Direct3D 8 build it patches `d3d8.dll` when
-  that module is the `d3d8to9` wrapper. That is how the **Russian retail (1C
-  CD)** build and the **US demo** get widescreen: install the **D3D8 -> D3D9
-  wrapper** and enable this option. The wrapper is the same one used for the
-  stutter fix below. On a Direct3D 8 build without the wrapper the game is left
-  untouched. The Obscure 2 retail build cannot use either path and the installer
-  disables the checkbox. Final Exam does not need it and the checkbox is
-  disabled there too;
-- **Obscure 2 (Steam and retail):** the Steam hooks install and the log reports
-  the wider viewport and projection, but the engine still draws the world inside
-  its original 4:3 area, so the result is visually identical to widescreen off.
-  Do not expect a widescreen image on Obscure 2 yet;
-- turning the option off restores the original rendering exactly (the in-memory
-  patches are only applied while the option is on);
+- the fix patches the executable in memory (no file is changed). The Obscure 1
+  Steam and retail (R.G. Mechanics and GOG, same executable) builds and the
+  Obscure 2 Steam build each have their own verified byte signature. If no
+  profile matches, the loader falls back to the generic Direct3D 9 projection
+  hook: on a Direct3D 9 build it patches the main module, and on a Direct3D 8
+  build it patches `d3d8.dll` when that module is the `d3d8to9` wrapper. That is
+  how the **Russian retail (1C CD)** build and the **US demo** of Obscure 1 get
+  widescreen: install the **D3D8 -> D3D9 wrapper** and enable this option. The
+  wrapper is the same one used for the stutter fix below. On a Direct3D 8 build
+  without the wrapper the game is left untouched. The Obscure 2 retail build and
+  Final Exam have no profile and the checkbox is disabled there;
 - on Obscure 1 the 3D scene fills the screen and the 2D HUD, item icons and
   world-item markers keep their normal size and placement; room fades and
-  pre-rendered videos stay at 4:3. On Obscure 2 only the 3D projection changes,
-  and the menus stay 4:3;
-- pre-rendered videos (`.bik`) keep their original aspect;
+  pre-rendered videos stay at 4:3;
+- on Obscure 2 Steam the world and the menus fill the screen and the HUD stays
+  at its original 4:3 size. Pre-rendered videos also widen with the frame
+  (Killer-M's Obscure 2 set has no separate FMV patch), so the intro movies fill
+  the width;
+- turning the option off restores the original rendering exactly (the in-memory
+  patches are only applied while the option is on);
 - if the engine patch and the fallback hook cannot be installed, the game runs
   exactly as before and the log shows `widescreen: engine patch not applied ...`
   and/or `widescreen: NOT installed ...`;
@@ -787,21 +789,25 @@ address returned by `GetProcAddress(binkw32.dll, "BinkOpen")`.
 
 ### Widescreen fix (Obscure, optional)
 
-With `widescreen = 1`, the loader first tries the engine-native fix for
-Obscure 1. Steam and the retail executable (shared by R.G. Mechanics and GOG)
-are recognised, each with its own byte-for-byte verified profile; only after a
-full match are the patches written in memory. Steam uses four patches: unlock the
+With `widescreen = 1`, the loader first tries the engine-native fix. Obscure 1
+Steam and the retail executable (shared by R.G. Mechanics and GOG) are
+recognised, each with its own byte-for-byte verified profile; only after a full
+match are the patches written in memory. Steam uses four patches: unlock the
 internal 3D frame to the back buffer, pin the vertical FOV to 4/3, recompute the
 horizontal FOV from the real aspect (this value also feeds the culling frustum),
 and keep FMVs at 4:3. Retail uses three: the 4/3 constant is written into
 padding and loaded instead of being recomputed, plus the horizontal-FOV and FMV
-jumps into two adjacent code caves. Nothing is written to disk; the patches only
-exist in the running process. If no profile matches, the engine patch is skipped
-and the generic Direct3D 9 hook is installed instead. On a Direct3D 8 build the
-hook is only reachable through the `d3d8to9` wrapper, so the loader looks for the
-`Direct3DCreate9` IAT slot in the main module first and then in `d3d8.dll`. This
-covers the Russian retail (1C CD) build and the US demo without a static engine
-profile; without the wrapper the build is left untouched.
+jumps into two adjacent code caves. The Obscure 2 Steam build has its own
+four-patch profile from the same community fix: unlock the frame, pin the
+vertical FOV to 4/3, recompute the horizontal FOV and culling frustum, and scale
+the HUD from the viewport height so it stays at its 4:3 size. The Obscure 2 R.G.
+Mechanics retail build has no profile. Nothing is written to disk; the patches
+only exist in the running process. If no profile matches, the engine patch is
+skipped and the generic Direct3D 9 hook is installed instead. On a Direct3D 8
+build the hook is only reachable through the `d3d8to9` wrapper, so the loader
+looks for the `Direct3DCreate9` IAT slot in the main module first and then in
+`d3d8.dll`. This covers the Russian retail (1C CD) build and the US demo without
+a static engine profile; without the wrapper the build is left untouched.
 
 The hook patches the main module's IAT entry for
 `d3d9.dll!Direct3DCreate9`, then `IDirect3D9::CreateDevice` and
@@ -819,13 +825,13 @@ side bands can be dropped until the player walks them into the old view. That is
 why the engine patch above is preferred on Obscure 1 - it fixes the culling
 frustum as well. The hook remains the fallback for other Direct3D 9 builds and
 for Direct3D 8 builds running through the `d3d8to9` wrapper (Russian retail, US
-demo), where it gives a correct Hor+ image but keeps this culling limitation. It
-is also what Obscure 2 uses. Final Exam is skipped.
+demo), where it gives a correct Hor+ image but keeps this culling limitation.
+Final Exam is skipped.
 
-Obscure 2 installs the same hooks and the log shows the wider viewport and a
-Hor+ projection, but the engine still confines the world to its original 4:3
-area at present time, so the output is unchanged. That needs an engine-level
-fix and is not part of this release.
+On Obscure 2 Steam the engine-level patch makes the world and menus fill the
+screen with a correct Hor+ image, and the HUD stays at its original 4:3 size.
+Pre-rendered videos widen with the frame as well, because the same unlock applies
+to the movie player; the community fix has no separate Obscure 2 FMV patch.
 
 ### Loose textures (`.dic`/`.dip`)
 
@@ -940,14 +946,16 @@ another game does nothing.
   loaded lazily, so a full `trace = 1` log only appears after the game finishes
   its (long) boot.
 - **Widescreen:** the engine-native Hor+ fix is applied on the Obscure 1 Steam
-  and retail (R.G. Mechanics/GOG) builds (VFOV 4:3, wide HFOV that also fixes
-  culling; Steam additionally unlocks its internal frame), giving a true
-  full-width picture while the HUD, item icons and world-item markers keep
-  their normal size and are not clipped. Pre-rendered videos stay 4:3. Other
-  Direct3D 9 builds fall back to the projection/viewport hook; Direct3D 8
-  builds do the same through the `d3d8to9` wrapper (Russian retail, US demo),
-  with the hook's culling caveat. The Direct3D 8 Obscure 2 retail build cannot
-  use the fix, and Obscure 2 keeps a 4:3 world (see the widescreen section).
+  and retail (R.G. Mechanics/GOG) builds and on the Obscure 2 Steam build (VFOV
+  4:3, wide HFOV that also fixes culling; the Steam builds additionally unlock
+  their internal frame), giving a true full-width picture. On Obscure 1 the HUD,
+  item icons and world-item markers keep their normal size and are not clipped,
+  and pre-rendered videos stay 4:3; on Obscure 2 the HUD stays at its 4:3
+  reference size while the videos widen with the frame. Other Direct3D 9 builds
+  fall back to the projection/viewport hook; Direct3D 8 builds do the same
+  through the `d3d8to9` wrapper (Russian retail, US demo), with the hook's
+  culling caveat. The Direct3D 8 Obscure 2 retail build has no profile and keeps
+  a 4:3 world (see the widescreen section).
 
 ---
 
@@ -957,7 +965,7 @@ another game does nothing.
 src/lib.rs          implementation (game profiles, mod scan + hooks + dinput8 proxy)
 src/hvt.rs          Final Exam .hvt: parse + mip 0 encode (BGRA/BGRX/DXT1/DXT5)
 src/texture.rs      .dic/.dip containers: parse, mip 0, PNG/TGA/BMP, LZO1X
-src/widescreen.rs   optional 16:9 Hor+ fix: engine patch (Obscure 1) + D3D9 hook fallback
+src/widescreen.rs   optional 16:9 Hor+ fix: engine patch (Obscure 1/2 Steam) + D3D9 hook fallback
 Cargo.toml
 ObscureModLoader.exe  Windows GUI installer (self-contained, no .cmd)
 gui/Installer.cs      GUI source (C# WinForms)
