@@ -45,7 +45,7 @@
 //! stays inert and the game behaves exactly as before.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 type HModule = *mut c_void;
 
@@ -69,6 +69,13 @@ extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HModule;
     fn GetCurrentProcess() -> HModule;
     fn VirtualProtect(addr: *mut c_void, size: usize, new_protect: u32, old: *mut u32) -> i32;
+    fn VirtualAlloc(
+        addr: *mut c_void,
+        size: usize,
+        alloc_type: u32,
+        protect: u32,
+    ) -> *mut c_void;
+    fn VirtualFree(addr: *mut c_void, size: usize, free_type: u32) -> i32;
     fn FlushInstructionCache(process: HModule, addr: *const c_void, size: usize) -> i32;
 }
 
@@ -293,84 +300,453 @@ const CAVE_RETAIL_FMV: &[u8] = &[
     0xD8, 0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00, 0xE9, 0x5E, 0x9B, 0xF5, 0xFF,
 ];
 
-// --- Obscure 2 (Steam, Direct3D 9) ----------------------------------------
+// --- Obscure 2 (Steam, Direct3D 9): original runtime-generated patch set -----
 //
-// The same Killer-M fix, ported to the Steam build. The function layout and
-// constants are identical to the build the community patch was made for, so
-// the patch set and both code caves are byte-for-byte the same; only the build
-// is identified separately. The HUD cave keeps the interface anchored to the
-// 4:3 reference height so it does not grow with the wider back buffer.
+// The patch sites and the intended behaviour come from the public community
+// fix by Killer-M, but the implementation below is ours: the in-place edits use
+// our own instruction sequences, and both code caves are generated at runtime
+// into a page obtained with VirtualAlloc. No fixed cave inside the executable
+// is used, so the fix no longer depends on a particular padding region being
+// writable/executable (the part that is fragile under Proton/Wine).
+//
+// Every address is an RVA from the module base. The cave code is built after
+// the base is known, so it still works if a packer or Wine relocates the image.
 
-/// `[Unlock aspect ratio]`: never clamp the internal frame to the old aspect.
-/// The original `jp` skips the "store 1.0" path for narrow aspects.
-const O2_PATCH_UNLOCK: CodePatch = CodePatch {
-    va: 0x005E_E995,
-    original: &[0x7A, 0x05],
-    patched: &[0x90, 0x90],
-};
+const O2_RVA_UNLOCK: usize = 0x001E_E9B1;
+const O2_RVA_VFOV: usize = 0x001D_3DA5;
+const O2_RVA_HFOV: usize = 0x001D_59B9;
+const O2_RVA_HUD: usize = 0x000C_23D2;
+const O2_RVA_HFOV_RESUME: usize = 0x001D_59BF;
+const O2_RVA_HUD_RESUME: usize = 0x000C_23E2;
+const O2_RVA_RENDERER_GLOBAL: usize = 0x002C_3068;
+/// The engine's double constant 4/3 (used by the original aspect maths).
+const O2_RVA_FOUR_THIRDS: usize = 0x0028_32A0;
 
-/// `[Lock VFOV to 4/3 aspect]`: replace width/height with the constant 4/3 in
-/// the stack slot used by the vertical-FOV calculation, then let the original
-/// `fdiv`/`fstp` tail run.
-const O2_PATCH_VFOV: CodePatch = CodePatch {
-    va: 0x005D_3DA5,
-    original: &[
-        0xDB, 0x44, 0x24, 0x0C, 0xDA, 0x74, 0x24, 0x10, 0xD9, 0x5C, 0x24, 0x0C, 0xD8, 0x74,
-        0x24, 0x0C, 0xD9, 0x5C, 0x24, 0x0C,
-    ],
-    patched: &[
-        0xC7, 0x44, 0xE4, 0x0C, 0xAB, 0xAA, 0xAA, 0x3F, 0x90, 0x90, 0x90, 0x90, 0xD8, 0x74,
-        0x24, 0x0C, 0xD9, 0x5C, 0x24, 0x0C,
-    ],
-};
+const O2_RENDERER_OBJECT: usize = 0x38C;
+const O2_FRAME_WIDTH: usize = 0x188;
+const O2_FRAME_HEIGHT: usize = 0x18C;
 
-/// `[Calc HFOV]`: jump to the aspect guard at the end of the cave.
-const O2_PATCH_HFOV: CodePatch = CodePatch {
-    va: 0x005D_59B9,
-    original: &[0xDD, 0x05, 0xA0, 0x32, 0x68, 0x00],
-    patched: &[0xE9, 0xEE, 0xB9, 0x07, 0x00, 0x90],
-};
-
-/// `[Stretched HUD]`: jump to the HUD cave.
-const O2_PATCH_HUD: CodePatch = CodePatch {
-    va: 0x004C_23D2,
-    original: &[0xDB, 0x80, 0x80, 0x01, 0x00, 0x00],
-    patched: &[0xE9, 0xE9, 0xEF, 0x18, 0x00, 0x90],
-};
-
-const O2_PATCHES: &[CodePatch] = &[
-    O2_PATCH_UNLOCK,
-    O2_PATCH_VFOV,
-    O2_PATCH_HFOV,
-    O2_PATCH_HUD,
+/// `call __ftol` followed by the inset bookkeeping. The call pops the pending
+/// inset from the x87 stack and returns the rounded value in EAX. We replace it
+/// with `xor eax,eax; fstp st(0)` so the inset is always zero and the internal
+/// frame keeps the full back-buffer width.
+const O2_UNLOCK_ORIGINAL: &[u8] = &[
+    0xE8, 0xDA, 0x4C, 0x02, 0x00, 0x2B, 0x1E, 0x8B, 0x55, 0xE4, 0x2B, 0xD8, 0x8B, 0xCB, 0x89,
+    0x4E,
+];
+const O2_UNLOCK_PATCHED: &[u8] = &[
+    0x31, 0xC0, 0xDD, 0xD8, 0x90, 0x2B, 0x1E, 0x8B, 0x55, 0xE4, 0x2B, 0xD8, 0x8B, 0xCB, 0x89,
+    0x4E,
 ];
 
-/// `[Calc HFOV]` cave (Steam Obscure 2): recompute the horizontal FOV from the
-/// back-buffer aspect (`renderer+0x188`/`+0x18C`), with the original scaling as
-/// the fallback for an aspect below 0.3.
-const CAVE_O2_HFOV_VA: usize = 0x0065_136E;
-const CAVE_O2_HFOV: &[u8] = &[
-    0xDC, 0x0D, 0xA0, 0x32, 0x68, 0x00, 0xD9, 0xF2, 0xDD, 0xD8, 0xD8, 0x0D, 0xAC, 0x28, 0x65, 0x00,
-    0xA1, 0x68, 0x30, 0x6C, 0x00, 0x8B, 0x80, 0x8C, 0x03, 0x00, 0x00, 0xDB, 0x80, 0x88, 0x01, 0x00,
-    0x00, 0xDA, 0xB0, 0x8C, 0x01, 0x00, 0x00, 0xDE, 0xC9, 0xD9, 0xE8, 0xD9, 0xF3, 0xDC, 0x35, 0xA0,
-    0x32, 0x68, 0x00, 0xDD, 0x05, 0xA0, 0x32, 0x68, 0x00, 0xE9, 0x13, 0x46, 0xF8, 0xFF, 0x81, 0x79,
-    0x0C, 0x9A, 0x99, 0x99, 0x3E, 0x7D, 0xB9, 0xDD, 0x05, 0xA0, 0x32, 0x68, 0x00, 0xE9, 0xFF, 0x45,
-    0xF8, 0xFF,
+/// `width / height` followed by the vertical-FOV division. We overwrite the
+/// ratio with 0.75 and multiply, which is the same as dividing by 4/3: the
+/// vertical FOV is always derived from the 4:3 reference (Hor+).
+const O2_VFOV_ORIGINAL: &[u8] = &[
+    0xDB, 0x44, 0x24, 0x0C, 0xDA, 0x74, 0x24, 0x10, 0xD9, 0x5C, 0x24, 0x0C, 0xD8, 0x74, 0x24,
+    0x0C, 0xD9, 0x5C, 0x24, 0x0C, 0xD9, 0x44, 0x24, 0x0C,
+];
+const O2_VFOV_PATCHED: &[u8] = &[
+    0xC7, 0x44, 0x24, 0x0C, 0x00, 0x00, 0x40, 0x3F, 0xD8, 0x4C, 0x24, 0x0C, 0xD9, 0x5C, 0x24,
+    0x0C, 0x90, 0x90, 0x90, 0x90, 0xD9, 0x44, 0x24, 0x0C,
 ];
 
-/// `[Stretched HUD]` cave (Steam Obscure 2): scale the HUD from the 4:3 reference
-/// height (`viewport height / 0.75`) instead of the widened frame width.
+/// `fld qword [4:3-independent half-angle]` at the start of the projection
+/// builder; the absolute operand is checked separately (it is relocated by the
+/// PE loader), while the surrounding bytes are position independent.
+const O2_HFOV_HEAD: &[u8] = &[0xDD, 0x05];
+const O2_HFOV_TAIL: &[u8] = &[
+    0xDC, 0xC9, 0xD9, 0xC9, 0xD9, 0x5C, 0x24, 0x04, 0xD8, 0x4E, 0x10, 0xD9, 0x5C, 0x24, 0x08,
+];
+
+/// `fild dword [renderer+0x180]` at the start of the HUD scale calculation.
+const O2_HUD_ORIGINAL: &[u8] = &[
+    0xDB, 0x80, 0x80, 0x01, 0x00, 0x00, 0x85, 0xC9, 0x79, 0x06,
+];
+
+const O2_CAVE_SIZE: usize = 0x1000;
+const O2_CAVE_HFOV_OFFSET: usize = 0x000;
+const O2_CAVE_HUD_OFFSET: usize = 0x100;
+const O2_CAVE_DATA_OFFSET: usize = 0x800;
+
+const MEM_COMMIT: u32 = 0x1000;
+const MEM_RESERVE: u32 = 0x2000;
+const MEM_RELEASE: u32 = 0x8000;
+
+const O2_STATUS_IDLE: u8 = 0;
+const O2_STATUS_APPLIED: u8 = 1;
+const O2_STATUS_SIGNATURE: u8 = 2;
+const O2_STATUS_ALLOC: u8 = 3;
+const O2_STATUS_WRITE: u8 = 4;
+
+static O2_APPLIED: AtomicBool = AtomicBool::new(false);
+static O2_LOGGED: AtomicBool = AtomicBool::new(false);
+static O2_CAVE: AtomicUsize = AtomicUsize::new(0);
+static O2_STATUS: AtomicU8 = AtomicU8::new(O2_STATUS_IDLE);
+
+/// Tiny x86 emitter for the two caves. Labels are resolved against the cave's
+/// runtime address, so the generated code never contains a hard-coded VA.
+struct CaveCode {
+    base: usize,
+    bytes: Vec<u8>,
+    labels: Vec<Option<usize>>,
+    fixups: Vec<(usize, usize, usize)>,
+}
+
+impl CaveCode {
+    fn new(base: usize) -> Self {
+        CaveCode {
+            base,
+            bytes: Vec::with_capacity(0x100),
+            labels: Vec::new(),
+            fixups: Vec::new(),
+        }
+    }
+
+    fn emit(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    fn emit_u32(&mut self, value: u32) {
+        self.bytes.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn label(&mut self) -> usize {
+        self.labels.push(None);
+        self.labels.len() - 1
+    }
+
+    fn bind(&mut self, label: usize) {
+        self.labels[label] = Some(self.bytes.len());
+    }
+
+    fn jcc_label(&mut self, opcode: u8, label: usize) {
+        self.bytes.push(opcode);
+        let displacement = self.bytes.len();
+        self.bytes.push(0);
+        self.fixups.push((displacement, label, 1));
+    }
+
+    fn jmp_abs(&mut self, target: usize) {
+        self.bytes.push(0xE9);
+        let displacement = self.bytes.len();
+        self.bytes.extend_from_slice(&[0; 4]);
+        let next = self.base as i64 + displacement as i64 + 4;
+        let rel = target as i64 - next;
+        self.bytes[displacement..displacement + 4]
+            .copy_from_slice(&(rel as i32).to_le_bytes());
+    }
+
+    fn resolve(&mut self) -> bool {
+        for &(displacement, label, size) in &self.fixups {
+            let Some(offset) = self.labels.get(label).copied().flatten() else {
+                return false;
+            };
+            let target = self.base as i64 + offset as i64;
+            let next = self.base as i64 + displacement as i64 + size as i64;
+            let rel = target - next;
+            if size == 1 {
+                if !(i8::MIN as i64..=i8::MAX as i64).contains(&rel) {
+                    return false;
+                }
+                self.bytes[displacement] = rel as i8 as u8;
+            } else {
+                if !(i32::MIN as i64..=i32::MAX as i64).contains(&rel) {
+                    return false;
+                }
+                self.bytes[displacement..displacement + 4]
+                    .copy_from_slice(&(rel as i32).to_le_bytes());
+            }
+        }
+        true
+    }
+}
+
+/// Build the horizontal-FOV cave.
 ///
-/// The original code reads `renderer+0x180`, which is the padded render-target
-/// width on this build (2048), not the displayed frame. The viewport height is
-/// `renderer+0x18C` (the same field the HFOV cave uses), so `height / 0.75`
-/// reconstructs the 4:3 width (1440 at 1080p) and keeps the interface at its
-/// original size no matter how wide the back buffer gets.
-const CAVE_O2_HUD_VA: usize = 0x0065_13C0;
-const CAVE_O2_HUD: &[u8] = &[
-    0xDB, 0x80, 0x8C, 0x01, 0x00, 0x00, 0xD8, 0x35, 0xAC, 0x28, 0x65, 0x00, 0xE9, 0x07, 0x10, 0xE7,
-    0xFF,
-];
+/// Input is `st(0) = H` (the engine's 4:3 horizontal angle). The cave computes
+/// `H' = 2 * atan(tan(H/2) * (width/height) / (4/3))` and returns to the
+/// original tail with `st(0) = 0.5`, `st(1) = H'`, exactly the state the
+/// original code expects after its `fld 0.5`. The `4/3` factor converts the
+/// horizontal half-angle into the vertical one, so the result is a true Hor+
+/// projection. A guard falls back to the original (narrow) value when the
+/// renderer is not ready or the FOV is still near zero.
+fn build_hfov_cave(page: usize, base: usize) -> Option<Vec<u8>> {
+    let half = page + O2_CAVE_DATA_OFFSET;
+    let four_thirds = page + O2_CAVE_DATA_OFFSET + 8;
+    let mut code = CaveCode::new(page + O2_CAVE_HFOV_OFFSET);
+    let fallback = code.label();
+
+    // cmp dword [ecx+0xC], 0.25f
+    code.emit(&[0x81, 0x79, 0x0C, 0x00, 0x00, 0x80, 0x3E]);
+    code.jcc_label(0x72, fallback); // jb
+
+    // mov eax, [renderer-global]; test eax, eax; jz fallback
+    code.emit(&[0xA1]);
+    code.emit_u32((base + O2_RVA_RENDERER_GLOBAL) as u32);
+    code.emit(&[0x85, 0xC0]);
+    code.jcc_label(0x74, fallback);
+
+    // mov eax, [eax+0x38C]; test eax, eax; jz fallback
+    code.emit(&[0x8B, 0x80]);
+    code.emit_u32(O2_RENDERER_OBJECT as u32);
+    code.emit(&[0x85, 0xC0]);
+    code.jcc_label(0x74, fallback);
+
+    // cmp dword [eax+0x18C], 0; jle fallback
+    code.emit(&[0x83, 0xB8]);
+    code.emit_u32(O2_FRAME_HEIGHT as u32);
+    code.emit(&[0x00]);
+    code.jcc_label(0x7E, fallback);
+
+    // H/2, tan(H/2), then remove the 1.0 that fptan pushes.
+    code.emit(&[0xDC, 0x0D]);
+    code.emit_u32(half as u32);
+    code.emit(&[0xD9, 0xF2, 0xDD, 0xD8]);
+
+    // aspect = width / height
+    code.emit(&[0xDB, 0x80]);
+    code.emit_u32(O2_FRAME_WIDTH as u32);
+    code.emit(&[0xDA, 0xB0]);
+    code.emit_u32(O2_FRAME_HEIGHT as u32);
+
+    // tan(H/2) * aspect / (4/3) = tan(V/2) * aspect
+    code.emit(&[0xDE, 0xC9]);
+    code.emit(&[0xD8, 0x35]);
+    code.emit_u32(four_thirds as u32);
+
+    // atan(...) * 2 = H'
+    code.emit(&[0xD9, 0xE8, 0xD9, 0xF3, 0xD8, 0xC0]);
+
+    // Leave st(0) = 0.5, st(1) = H' for the original tail.
+    code.emit(&[0xDD, 0x05]);
+    code.emit_u32(half as u32);
+    code.jmp_abs(base + O2_RVA_HFOV_RESUME);
+
+    code.bind(fallback);
+    code.emit(&[0xDD, 0x05]);
+    code.emit_u32(half as u32);
+    code.jmp_abs(base + O2_RVA_HFOV_RESUME);
+
+    if !code.resolve() {
+        return None;
+    }
+    Some(code.bytes)
+}
+
+/// Build the HUD cave: `height * 4/3`, then jump back to the original
+/// `fdiv 640` so the interface keeps its 4:3 reference scale.
+fn build_hud_cave(page: usize, base: usize) -> Option<Vec<u8>> {
+    let four_thirds = page + O2_CAVE_DATA_OFFSET + 8;
+    let mut code = CaveCode::new(page + O2_CAVE_HUD_OFFSET);
+
+    // fild dword [eax+0x18C]
+    code.emit(&[0xDB, 0x80]);
+    code.emit_u32(O2_FRAME_HEIGHT as u32);
+    // fmul dword [4/3]
+    code.emit(&[0xD8, 0x0D]);
+    code.emit_u32(four_thirds as u32);
+    // jmp original `fdiv qword [640.0]`
+    code.jmp_abs(base + O2_RVA_HUD_RESUME);
+
+    if !code.resolve() {
+        return None;
+    }
+    Some(code.bytes)
+}
+
+/// True when a 32-bit relative jump can reach `target` from `site`.
+fn rel32_fits(site: usize, target: usize) -> bool {
+    let rel = target as i64 - (site as i64 + 5);
+    (i32::MIN as i64..=i32::MAX as i64).contains(&rel)
+}
+
+/// Allocate one executable page within +/-2 GiB of the patch sites.
+unsafe fn allocate_o2_cave(base: usize) -> Option<usize> {
+    // Try a range that is normally free in both Windows and Wine. The exact
+    // address does not matter as long as every rel32 jump can reach it.
+    for step in 0..32usize {
+        let hint = 0x6000_0000usize + step * 0x0100_0000;
+        let p = VirtualAlloc(
+            hint as *mut c_void,
+            O2_CAVE_SIZE,
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_EXECUTE_READWRITE,
+        );
+        if !p.is_null() {
+            let cave = p as usize;
+            if rel32_fits(base + O2_RVA_HFOV, cave + O2_CAVE_HFOV_OFFSET)
+                && rel32_fits(base + O2_RVA_HUD, cave + O2_CAVE_HUD_OFFSET)
+            {
+                return Some(cave);
+            }
+            VirtualFree(p, 0, MEM_RELEASE);
+        }
+    }
+
+    // Last resort: let the system choose, then keep it only when it is reachable.
+    let p = VirtualAlloc(
+        std::ptr::null_mut(),
+        O2_CAVE_SIZE,
+        MEM_COMMIT | MEM_RESERVE,
+        PAGE_EXECUTE_READWRITE,
+    );
+    if p.is_null() {
+        return None;
+    }
+    let cave = p as usize;
+    if rel32_fits(base + O2_RVA_HFOV, cave + O2_CAVE_HFOV_OFFSET)
+        && rel32_fits(base + O2_RVA_HUD, cave + O2_CAVE_HUD_OFFSET)
+    {
+        Some(cave)
+    } else {
+        VirtualFree(p, 0, MEM_RELEASE);
+        None
+    }
+}
+
+unsafe fn read_u32(addr: usize) -> u32 {
+    *(addr as *const u32)
+}
+
+unsafe fn jump_target(addr: usize) -> Option<usize> {
+    if *(addr as *const u8) != 0xE9 {
+        return None;
+    }
+    let rel = read_u32(addr + 1) as i32 as i64;
+    Some((addr as i64 + 5 + rel) as usize)
+}
+
+unsafe fn write_cave(cave: usize, bytes: &[u8]) {
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), cave as *mut u8, bytes.len());
+    FlushInstructionCache(GetCurrentProcess(), cave as *const c_void, bytes.len());
+}
+
+/// Apply the original Obscure 2 implementation. Returns `true` once the whole
+/// patch set is in place. Nothing is written unless all four sites are the
+/// expected bytes (or already our patched form), so an unknown build is left
+/// untouched and the caller falls back to the Direct3D 9 hook.
+unsafe fn apply_obscure2_fix(base: usize) -> bool {
+    if base == 0 {
+        O2_STATUS.store(O2_STATUS_SIGNATURE, Ordering::Relaxed);
+        return false;
+    }
+
+    let unlock = base + O2_RVA_UNLOCK;
+    let vfov = base + O2_RVA_VFOV;
+    let hfov = base + O2_RVA_HFOV;
+    let hud = base + O2_RVA_HUD;
+    let cave = O2_CAVE.load(Ordering::Relaxed);
+
+    let unlock_ok =
+        bytes_equal(unlock, O2_UNLOCK_ORIGINAL) || bytes_equal(unlock, O2_UNLOCK_PATCHED);
+    let vfov_ok = bytes_equal(vfov, O2_VFOV_ORIGINAL) || bytes_equal(vfov, O2_VFOV_PATCHED);
+
+    let hfov_original = bytes_equal(hfov, O2_HFOV_HEAD)
+        && read_u32(hfov + 2) as usize == base + O2_RVA_FOUR_THIRDS
+        && bytes_equal(hfov + 6, O2_HFOV_TAIL);
+    let hfov_patched = cave != 0
+        && *(hfov as *const u8) == 0xE9
+        && *((hfov + 5) as *const u8) == 0x90
+        && jump_target(hfov) == Some(cave + O2_CAVE_HFOV_OFFSET);
+
+    let hud_original = bytes_equal(hud, O2_HUD_ORIGINAL);
+    let hud_patched = cave != 0
+        && *(hud as *const u8) == 0xE9
+        && *((hud + 5) as *const u8) == 0x90
+        && jump_target(hud) == Some(cave + O2_CAVE_HUD_OFFSET);
+
+    if !unlock_ok || !vfov_ok || !(hfov_original || hfov_patched) || !(hud_original || hud_patched)
+    {
+        O2_STATUS.store(O2_STATUS_SIGNATURE, Ordering::Relaxed);
+        return false;
+    }
+
+    let unlock_done = bytes_equal(unlock, O2_UNLOCK_PATCHED);
+    let vfov_done = bytes_equal(vfov, O2_VFOV_PATCHED);
+    if unlock_done && vfov_done && hfov_patched && hud_patched {
+        O2_STATUS.store(O2_STATUS_APPLIED, Ordering::Relaxed);
+        O2_APPLIED.store(true, Ordering::Release);
+        return true;
+    }
+
+    let cave = if cave != 0 {
+        cave
+    } else {
+        let Some(cave) = allocate_o2_cave(base) else {
+            O2_STATUS.store(O2_STATUS_ALLOC, Ordering::Relaxed);
+            return false;
+        };
+        O2_CAVE.store(cave, Ordering::Relaxed);
+        cave
+    };
+
+    let Some(hfov_code) = build_hfov_cave(cave, base) else {
+        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    };
+    let Some(hud_code) = build_hud_cave(cave, base) else {
+        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    };
+    if hfov_code.len() > O2_CAVE_HUD_OFFSET
+        || hud_code.len() > O2_CAVE_DATA_OFFSET - O2_CAVE_HUD_OFFSET
+    {
+        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    }
+
+    write_cave(cave + O2_CAVE_HFOV_OFFSET, &hfov_code);
+    write_cave(cave + O2_CAVE_HUD_OFFSET, &hud_code);
+    let half = 0.5f64.to_bits();
+    let four_thirds = 4.0f32 / 3.0f32;
+    std::ptr::write_unaligned(
+        (cave + O2_CAVE_DATA_OFFSET) as *mut u64,
+        half,
+    );
+    std::ptr::write_unaligned(
+        (cave + O2_CAVE_DATA_OFFSET + 8) as *mut f32,
+        four_thirds,
+    );
+    FlushInstructionCache(
+        GetCurrentProcess(),
+        (cave + O2_CAVE_DATA_OFFSET) as *const c_void,
+        12,
+    );
+
+    let mut hfov_patch = [0u8; 6];
+    hfov_patch[0] = 0xE9;
+    hfov_patch[5] = 0x90;
+    let rel = cave as i64 + O2_CAVE_HFOV_OFFSET as i64 - (hfov as i64 + 5);
+    hfov_patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+
+    let mut hud_patch = [0u8; 6];
+    hud_patch[0] = 0xE9;
+    hud_patch[5] = 0x90;
+    let rel = cave as i64 + O2_CAVE_HUD_OFFSET as i64 - (hud as i64 + 5);
+    hud_patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+
+    if !unlock_done && !write_code(unlock, O2_UNLOCK_PATCHED) {
+        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    }
+    if !vfov_done && !write_code(vfov, O2_VFOV_PATCHED) {
+        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    }
+    if !hfov_patched && !write_code(hfov, &hfov_patch) {
+        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    }
+    if !hud_patched && !write_code(hud, &hud_patch) {
+        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    }
+
+    O2_STATUS.store(O2_STATUS_APPLIED, Ordering::Relaxed);
+    O2_APPLIED.store(true, Ordering::Release);
+    true
+}
 
 /// Known builds, tried in order. The first profile whose bytes all match is
 /// applied; nothing is written for any other build.
@@ -399,15 +775,6 @@ const PROFILES: &[EngineProfile] = &[
             CAVE_RETAIL_FMV_VA + CAVE_RETAIL_FMV.len(),
         ),
     },
-    EngineProfile {
-        game: super::Game::Obscure2,
-        name: "Steam (Obscure 2)",
-        note: "VFOV 4:3, wide HFOV/culling, HUD scale",
-        patches: O2_PATCHES,
-        caves: &[(CAVE_O2_HFOV_VA, CAVE_O2_HFOV), (CAVE_O2_HUD_VA, CAVE_O2_HUD)],
-        padding: &[0x00],
-        cave_range: (CAVE_O2_HFOV_VA, CAVE_O2_HUD_VA + CAVE_O2_HUD.len()),
-    },
 ];
 
 /// Set once the engine patch set is in place (the D3D hook is then skipped).
@@ -434,6 +801,19 @@ pub unsafe fn apply_engine_fix(game: super::Game) -> bool {
         return true;
     }
     let base = GetModuleHandleW(std::ptr::null()) as usize;
+
+    // Obscure 2 has its own original implementation: it is base-relative and
+    // builds the caves at runtime, so it does not depend on the fixed image
+    // base or on executable padding.
+    if game == super::Game::Obscure2 {
+        if apply_obscure2_fix(base) {
+            ENGINE_APPLIED.store(true, Ordering::Release);
+            return true;
+        }
+        ENGINE_FAILED.store(true, Ordering::Relaxed);
+        return false;
+    }
+
     if base != IMAGE_BASE {
         ENGINE_FAILED.store(true, Ordering::Relaxed);
         return false;
@@ -548,7 +928,15 @@ pub fn report_engine() {
     let Ok(mut ctx) = m.lock() else {
         return;
     };
-    if ENGINE_APPLIED.load(Ordering::Acquire) {
+    if O2_APPLIED.load(Ordering::Acquire) {
+        if O2_LOGGED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let cave = O2_CAVE.load(Ordering::Relaxed);
+        ctx.log_line(format!(
+            "widescreen: engine Hor+ patch applied (Steam (Obscure 2); VFOV 4:3, wide HFOV/culling, HUD scale; original implementation, runtime cave 0x{cave:08X})"
+        ));
+    } else if ENGINE_APPLIED.load(Ordering::Acquire) {
         if ENGINE_LOGGED.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -566,10 +954,15 @@ pub fn report_engine() {
     } else if ENGINE_FAILED.load(Ordering::Relaxed)
         && !ENGINE_FAIL_LOGGED.swap(true, Ordering::SeqCst)
     {
-        ctx.log_line(
-            "widescreen: engine patch not applied (unknown build); trying the Direct3D9 hook (Direct3D 8 builds need the d3d8to9 wrapper)"
-                .to_string(),
-        );
+        let reason = match O2_STATUS.load(Ordering::Relaxed) {
+            O2_STATUS_SIGNATURE => "unrecognised build",
+            O2_STATUS_ALLOC => "no executable cave near the module",
+            O2_STATUS_WRITE => "could not write the patch",
+            _ => "unknown build",
+        };
+        ctx.log_line(format!(
+            "widescreen: engine patch not applied ({reason}); trying the Direct3D9 hook (Direct3D 8 builds need the d3d8to9 wrapper)"
+        ));
     }
 }
 

@@ -428,24 +428,33 @@ campo de visão original e tudo fica mais "largo". O loader pode corrigir isso
 opcionalmente com uma câmera Hor+: o campo de visão vertical é preservado e o
 horizontal cresce para preencher a tela.
 
-O loader aplica a correção nativa do motor do patch da comunidade do Killer-M.
-No Obscure 1 a build da Steam libera o quadro 3D interno para o back buffer; a
-build de varejo da R.G. Mechanics (que o GOG traz sem alterações) já desenha o
-quadro em largura total. Nas duas o FOV vertical é travado na referência 4:3, o
-FOV horizontal é recalculado a partir do aspecto real e os vídeos
-pré-renderizados continuam em 4:3. Como o FOV horizontal também alimenta o
-frustum de culling do motor, os objetos das faixas laterais deixam de ser
-descartados — cadeiras, mesas e portas permanecem visíveis em vez de aparecerem
-só quando o jogador se aproxima. O HUD, os marcadores de itens do cenário e a
-camada de escuridão mantêm o tamanho e a posição normais.
+A correção nativa do motor tem origem no **patch de widescreen da comunidade,
+do Killer-M**. Os pontos de patch e a semântica do motor vêm desse trabalho; o
+código deste loader é uma implementação independente (sequências de instruções,
+alocação em tempo de execução e tratamento de endereços próprios), com o crédito
+ao Killer-M nas notas da versão. No Obscure 1 a build da Steam libera o quadro 3D
+interno para o back buffer; a build de varejo da R.G. Mechanics (que o GOG traz
+sem alterações) já desenha o quadro em largura total. Nas duas o FOV vertical é
+travado na referência 4:3, o FOV horizontal é recalculado a partir do aspecto
+real e os vídeos pré-renderizados continuam em 4:3. Como o FOV horizontal também
+alimenta o frustum de culling do motor, os objetos das faixas laterais deixam de
+ser descartados — cadeiras, mesas e portas permanecem visíveis em vez de
+aparecerem só quando o jogador se aproxima. O HUD, os marcadores de itens do
+cenário e a camada de escuridão mantêm o tamanho e a posição normais.
 
-A **build Steam do Obscure 2** recebe o mesmo tratamento: o quadro é liberado, o
-FOV vertical é travado em 4:3, o FOV horizontal e o frustum de culling seguem o
-aspecto real, e o HUD é escalado pela altura do viewport para ficar no tamanho
-4:3. O resultado é uma imagem 16:9 de largura total para o mundo e os menus. A
-**build de varejo do Obscure 2 da R.G. Mechanics (Direct3D 8) não é suportada** —
-o executável não tem perfil de patches verificado, então o instalador desabilita
-a caixa e o jogo mantém o mundo em 4:3.
+A **build Steam do Obscure 2** recebe o mesmo comportamento com uma
+implementação separada e independente: o quadro é liberado, o FOV vertical é
+travado em 4:3, o FOV horizontal e o frustum de culling seguem o aspecto real, e
+o HUD é escalado pela altura do viewport para ficar no tamanho 4:3. O resultado é
+uma imagem 16:9 de largura total para o mundo e os menus. Diferente do patch da
+comunidade, esta implementação não grava as caves em padding executável num
+endereço fixo: as duas caves são montadas na inicialização numa página obtida com
+`VirtualAlloc`, e todo endereço é um RVA a partir da base do módulo. Isso mantém
+a correção funcionando quando a imagem é realocada e evita o padding
+gravável/executável de que a DLL da comunidade depende, que é justamente a parte
+frágil no Wine/Proton. A **build de varejo do Obscure 2 da R.G. Mechanics
+(Direct3D 8) não é suportada** — o executável não tem perfil de patches
+verificado, então o instalador desabilita a caixa e o jogo mantém o mundo em 4:3.
 
 Fica **desligado por padrão**. Ligue pela caixa **Widescreen fix (16:9)** no
 instalador ou adicionando esta linha em `~mods\modloader.ini`:
@@ -461,7 +470,9 @@ Observações:
 - a correção faz patches na memória do executável (nenhum arquivo é alterado).
   As builds da Steam e de varejo (R.G. Mechanics e GOG, que traz o mesmo
   executável) do Obscure 1 e a build Steam do Obscure 2 têm cada uma sua
-  assinatura de bytes verificada. Se nenhum perfil bater, o loader cai no hook
+  assinatura de bytes verificada. No Obscure 2 nada é gravado a menos que os
+  quatro pontos batam, e a cave de tempo de execução só é usada quando um salto
+  de 32 bits alcança o endereço. Se nenhum perfil bater, o loader cai no hook
   genérico de projeção do Direct3D 9: numa build Direct3D 9 ele patcheia o módulo
   principal e numa build Direct3D 8 patcheia o `d3d8.dll` quando esse módulo é o
   wrapper `d3d8to9`. É assim que a **build de varejo russa (CD da 1C)** e a
@@ -469,6 +480,10 @@ Observações:
   wrapper** e ligue esta opção. O wrapper é o mesmo usado para o engasgo logo
   abaixo. Numa build Direct3D 8 sem o wrapper o jogo fica intacto. A build de
   varejo do Obscure 2 e o Final Exam não têm perfil e a caixa fica desabilitada;
+- no Linux/Proton não é preciso nada além do override da DLL: a correção do
+  Obscure 2 usa apenas a base do módulo informada por `GetModuleHandleW` e uma
+  página de `VirtualAlloc`, então não depende de o executável carregar em
+  `0x400000` nem de uma região de padding gravável dentro da imagem;
 - no Obscure 1 a cena 3D preenche a tela e o HUD 2D, os ícones de itens e os
   marcadores de itens do cenário mantêm o tamanho e a posição normais; fades de
   troca de sala e vídeos pré-renderizados ficam em 4:3;
@@ -805,10 +820,17 @@ o quadro 3D interno para o back buffer, trava o FOV vertical em 4/3, recalcula o
 FOV horizontal a partir do aspecto real (esse valor também alimenta o frustum de
 culling) e mantém os FMVs em 4:3. A de varejo usa três: a constante 4/3 é gravada
 no padding e carregada em vez de recalculada, mais os saltos de FOV horizontal e
-FMV para duas caves adjacentes. A build Steam do Obscure 2 tem o próprio perfil
-de quatro patches do mesmo fix da comunidade: libera o quadro, trava o FOV
-vertical em 4/3, recalcula o FOV horizontal e o frustum de culling, e escala o
-HUD pela altura do viewport para ficar no tamanho 4:3. A build de varejo do
+FMV para duas caves adjacentes. A build Steam do Obscure 2 tem um perfil de
+quatro patches que segue a mesma semântica do motor: libera o quadro, trava o
+FOV vertical em 4/3, recalcula o FOV horizontal e o frustum de culling, e escala
+o HUD pela altura do viewport para ficar no tamanho 4:3. Essa implementação é
+nossa: o unlock zera o inset direto (`xor eax,eax; fstp st(0)`) em vez de remover
+um salto condicional, o ponto do VFOV grava `0.75` e multiplica, e os saltos do
+FOV horizontal e do HUD vão para duas caves geradas na inicialização numa página
+de `VirtualAlloc` (`0x60000000` quando livre, senão o primeiro endereço
+alcançável), com os endereços originais codificados como RVAs relativos ao
+módulo. As caves checam o ponteiro do renderer e a altura do quadro e voltam ao
+valor 4:3 original quando o motor ainda não está pronto. A build de varejo do
 Obscure 2 da R.G. Mechanics não tem perfil. Nada é gravado em disco; os patches
 só existem no processo em execução. Se nenhum perfil bater, o patch nativo é
 ignorado e o hook genérico do Direct3D 9 é instalado no lugar. Numa build
@@ -980,7 +1002,7 @@ outro jogo não faz nada.
 src/lib.rs          implementação (perfis por jogo, varredura dos mods + hooks + proxy dinput8)
 src/hvt.rs          .hvt do Final Exam: parse + encode do mip 0 (BGRA/BGRX/DXT1/DXT5)
 src/texture.rs      containers .dic/.dip: parse, mip 0, PNG/TGA/BMP, LZO1X
-src/widescreen.rs   correção opcional 16:9 Hor+: patch nativo (Obscure 1/2 Steam) + hook D3D9 reserva
+src/widescreen.rs   correção opcional 16:9 Hor+: patches nativos (caves fixas no Obscure 1, caves em runtime no Obscure 2) + hook D3D9 reserva
 Cargo.toml
 ObscureModLoader.exe  instalador gráfico do Windows (não usa .cmd)
 gui/Installer.cs      código da interface (C# WinForms)
