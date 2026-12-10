@@ -427,10 +427,12 @@ this with a Hor+ camera: the vertical field of view is preserved and the
 horizontal one grows to fill the screen.
 
 The engine-native fix originates in **Killer-M's community widescreen patch**.
-The patch sites and engine semantics come from that work; the code in this
-loader is an independent implementation (our own instruction sequences, runtime
-allocation and address handling), with credit to Killer-M. On Obscure 1 the
-Steam build unlocks its internal 3D frame to the back buffer;
+On Obscure 1 the loader reproduces that patch's byte sequences and code caves
+(credited to Killer-M); the loader's own code is the verification, protected
+writes and logging around them. On Obscure 2 the patch sites and engine
+semantics also come from that work, but the implementation is independent (our
+own instruction sequences, runtime-allocated caves and base-relative addresses).
+On Obscure 1 the Steam build unlocks its internal 3D frame to the back buffer;
 the R.G. Mechanics retail build (also shipped unchanged by GOG) already draws
 the frame at full width. Both pin the vertical FOV to the 4:3 reference,
 recompute the horizontal FOV from the real aspect, and keep pre-rendered videos
