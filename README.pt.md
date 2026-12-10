@@ -473,9 +473,9 @@ Observações:
   marcadores de itens do cenário mantêm o tamanho e a posição normais; fades de
   troca de sala e vídeos pré-renderizados ficam em 4:3;
 - no Obscure 2 Steam o mundo e os menus preenchem a tela e o HUD fica no tamanho
-  4:3 original. Os vídeos pré-renderizados também alargam com o quadro (o pacote
-  do Killer-M para o Obscure 2 não tem patch de FMV separado), então os filmes
-  de abertura preenchem a largura;
+  4:3 original. As cutscenes são vídeos Bink 16:9 separados e o patch não mexe no
+  player de vídeo: elas já preenchem a tela antes da correção, na própria
+  resolução (baixa) do arquivo;
 - desligar a opção restaura a renderização original exatamente (os patches na
   memória só são aplicados com a opção ligada);
 - se a correção nativa e o hook de reserva não puderem ser instalados, o jogo
@@ -838,9 +838,10 @@ ignorado.
 
 No Obscure 2 Steam a correção no nível do motor faz o mundo e os menus
 preencherem a tela com uma imagem Hor+ correta, e o HUD fica no tamanho 4:3
-original. Os vídeos pré-renderizados também alargam com o quadro, porque o mesmo
-desbloqueio vale para o player de vídeo; o fix da comunidade não tem patch de FMV
-separado para o Obscure 2.
+original. As cutscenes são vídeos Bink 16:9 independentes, tocados por um player
+de vídeo separado, então o patch não mexe nelas: já preenchem a tela antes da
+correção e mantêm a resolução nativa de 512x288 (um `.bik` de resolução maior em
+`~mods` seria o caminho para melhorá-las).
 
 ### Texturas soltas (`.dic`/`.dip`)
 
@@ -963,8 +964,9 @@ outro jogo não faz nada.
   quadro interno também é liberado), dando uma imagem realmente de largura total.
   No Obscure 1 o HUD, os ícones de itens e os marcadores de itens do cenário
   mantêm o tamanho normal e não são cortados, e os vídeos pré-renderizados ficam
-  em 4:3; no Obscure 2 o HUD fica no tamanho 4:3 de referência enquanto os vídeos
-  alargam com o quadro. Outras builds Direct3D 9 caem no hook de
+  em 4:3; no Obscure 2 o HUD fica no tamanho 4:3 de referência, enquanto as
+  cutscenes são vídeos 16:9 separados que o patch não altera. Outras builds
+  Direct3D 9 caem no hook de
   projeção/viewport; builds Direct3D 8 fazem o mesmo através do wrapper
   `d3d8to9` (varejo russo, demo americana), com a ressalva de culling do hook.
   A build de varejo Direct3D 8 do Obscure 2 não tem perfil e mantém o mundo em

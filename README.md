@@ -470,9 +470,9 @@ Notes:
   world-item markers keep their normal size and placement; room fades and
   pre-rendered videos stay at 4:3;
 - on Obscure 2 Steam the world and the menus fill the screen and the HUD stays
-  at its original 4:3 size. Pre-rendered videos also widen with the frame
-  (Killer-M's Obscure 2 set has no separate FMV patch), so the intro movies fill
-  the width;
+  at its original 4:3 size. The cutscenes are separate 16:9 Bink videos and the
+  patch does not touch the movie player: they already play full-screen before
+  the fix, at their own (low) source resolution;
 - turning the option off restores the original rendering exactly (the in-memory
   patches are only applied while the option is on);
 - if the engine patch and the fallback hook cannot be installed, the game runs
@@ -830,8 +830,10 @@ Final Exam is skipped.
 
 On Obscure 2 Steam the engine-level patch makes the world and menus fill the
 screen with a correct Hor+ image, and the HUD stays at its original 4:3 size.
-Pre-rendered videos widen with the frame as well, because the same unlock applies
-to the movie player; the community fix has no separate Obscure 2 FMV patch.
+The cutscenes are independent 16:9 Bink videos played by a separate movie
+player, so the patch leaves them alone: they already fill the screen before the
+fix and keep their native 512x288 resolution (a higher-resolution `.bik` in
+`~mods` would be the way to improve them).
 
 ### Loose textures (`.dic`/`.dip`)
 
@@ -951,7 +953,8 @@ another game does nothing.
   their internal frame), giving a true full-width picture. On Obscure 1 the HUD,
   item icons and world-item markers keep their normal size and are not clipped,
   and pre-rendered videos stay 4:3; on Obscure 2 the HUD stays at its 4:3
-  reference size while the videos widen with the frame. Other Direct3D 9 builds
+  reference size, while the cutscenes are separate 16:9 videos that the patch
+  does not touch. Other Direct3D 9 builds
   fall back to the projection/viewport hook; Direct3D 8 builds do the same
   through the `d3d8to9` wrapper (Russian retail, US demo), with the hook's
   culling caveat. The Direct3D 8 Obscure 2 retail build has no profile and keeps
