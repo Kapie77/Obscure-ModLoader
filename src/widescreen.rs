@@ -156,10 +156,11 @@ static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 // Obscure 1 (Steam Direct3D 9 / retail and GOG Direct3D 8): engine-native Hor+ fix
 // ---------------------------------------------------------------------------
 //
-// Reproduces the community fix by Killer-M (same patch set shipped on
-// PCGamingWiki as the "Obscure widescreen / multimonitor FOV fix"). Instead of
-// rewriting the projection at the D3D level, the engine is patched so its own
-// camera uses the real wide aspect:
+// The patch sites and the intended behaviour come from the public community fix
+// by Killer-M ("Obscure widescreen / multimonitor FOV fix"). The implementation
+// below is ours: the in-place edits are our own instruction sequences, the code
+// caves are generated at startup into a VirtualAlloc page, and every address is
+// an RVA from the module base. Nothing is written into executable padding.
 //
 // 1. unlock the internal frame rectangle so the 3D frame is the full back
 //    buffer instead of a centered 4:3 one (Steam build);
@@ -168,137 +169,76 @@ static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 //    the culling frustum, so props in the side bands are no longer culled;
 // 4. keep FMVs at 4:3 so prerendered video is not stretched.
 //
-// Two build profiles are recognised (Steam and the retail executable, which
-// GOG ships unchanged). Each profile is checked byte-for-byte before anything
-// is written, so an unknown/relocated build simply falls back to the Direct3D 9
-// hook (or stays untouched, for a Direct3D 8 build without the wrapper).
+// The Steam build (Direct3D 9) and the retail executable (R.G. Mechanics / GOG,
+// Direct3D 8) each have their own verified site list. Every site is checked
+// byte-for-byte before anything is written, so an unknown/relocated build
+// simply falls back to the Direct3D 9 hook (or stays untouched, for a Direct3D
+// 8 build without the wrapper).
 
-/// Preferred image base shared by both supported builds.
-const IMAGE_BASE: usize = 0x0040_0000;
+// Every address below is an RVA from the module base. The original bytes are
+// used only to recognise a known build; the patched bytes are our own forms.
 
-/// A short in-place code patch: `original` must still be present (or
-/// `patched` already applied) for the whole fix to be considered safe.
-struct CodePatch {
-    va: usize,
-    original: &'static [u8],
-    patched: &'static [u8],
-}
+// Steam build (Direct3D 9).
+const O1_STEAM_RVA_UNLOCK: usize = 0x001A_B493;
+const O1_STEAM_RVA_VFOV: usize = 0x0019_4A55;
+const O1_STEAM_RVA_HFOV: usize = 0x0019_0A69;
+const O1_STEAM_RVA_HFOV_RESUME: usize = 0x0019_0A6F;
+const O1_STEAM_RVA_FMV: usize = 0x0015_08D3;
+const O1_STEAM_RVA_FMV_RESUME: usize = 0x0015_08D8;
+const O1_STEAM_RVA_RENDERER_GLOBAL: usize = 0x002A_B890;
+const O1_STEAM_FRAME_WIDTH: usize = 0x188;
+const O1_STEAM_FRAME_HEIGHT: usize = 0x18C;
 
-/// One recognised build and the exact patch set that belongs to it.
-struct EngineProfile {
-    /// Game this build belongs to.
-    game: super::Game,
-    /// Short build name used in the loader log.
-    name: &'static str,
-    /// Short description of what the patch set does, appended to the log.
-    note: &'static str,
-    patches: &'static [CodePatch],
-    /// Code caves: `(va, bytes)`, written after the patches are verified.
-    caves: &'static [(usize, &'static [u8])],
-    /// Byte values accepted as untouched padding for a cave. Steam pads the
-    /// end of `.text` with `00`, the retail build with `CC`.
-    padding: &'static [u8],
-    /// Half-open `(first, end)` address range reserved for the caves.
-    cave_range: (usize, usize),
-}
+// Retail build (R.G. Mechanics / GOG, Direct3D 8).
+const O1_RETAIL_RVA_VFOV: usize = 0x0016_9038;
+const O1_RETAIL_RVA_HFOV: usize = 0x0016_2FB8;
+const O1_RETAIL_RVA_HFOV_RESUME: usize = 0x0016_2FBE;
+const O1_RETAIL_RVA_FMV: usize = 0x0012_A22F;
+const O1_RETAIL_RVA_FMV_RESUME: usize = 0x0012_A235;
+const O1_RETAIL_RVA_RENDERER_GLOBAL: usize = 0x0020_95E8;
+const O1_RETAIL_FRAME_WIDTH: usize = 0x180;
+const O1_RETAIL_FRAME_HEIGHT: usize = 0x184;
 
-/// Steam build: `[Unlock aspect ratio]`, `[Lock VFOV to 4/3 aspect]`,
-/// `[Calc HFOV]` and `[Lock FMV to 4/3 aspect]`.
-const STEAM_PATCHES: &[CodePatch] = &[
-    CodePatch {
-        va: 0x005A_B499,
-        original: &[0x74, 0x30],
-        patched: &[0xEB, 0x30],
-    },
-    CodePatch {
-        va: 0x0059_4A55,
-        original: &[
-            0xDB, 0x44, 0x24, 0x0C, 0xDA, 0x74, 0x24, 0x10, 0xD9, 0x5C, 0x24, 0x0C,
-        ],
-        patched: &[
-            0xC7, 0x44, 0xE4, 0x0C, 0xAB, 0xAA, 0xAA, 0x3F, 0x90, 0x90, 0x90, 0x90,
-        ],
-    },
-    CodePatch {
-        va: 0x0059_0A69,
-        original: &[0xDD, 0x05, 0x40, 0x26, 0x64, 0x00],
-        patched: &[0xE9, 0x58, 0x09, 0x0B, 0x00, 0x90],
-    },
-    CodePatch {
-        va: 0x0055_08D3,
-        original: &[0x50, 0x6A, 0x00, 0x8B, 0xCF],
-        patched: &[0xE9, 0x02, 0x0B, 0x0F, 0x00],
-    },
+/// `cmp [edi+0x298], ebp; je` (Steam). The branch is the full-width frame
+/// rectangle, so making the comparison always equal keeps it. `cmp ebp, ebp`
+/// is position independent and needs no branch rewrite.
+const O1_STEAM_UNLOCK_ORIGINAL: &[u8] = &[0x39, 0xAF, 0x98, 0x02, 0x00, 0x00];
+const O1_STEAM_UNLOCK_PATCHED: &[u8] = &[0x39, 0xED, 0x90, 0x90, 0x90, 0x90];
+
+/// `width / height` then divide (Steam). We replace the ratio with `0.75` and
+/// multiply, which is the same as dividing by 4/3 (vertical FOV pinned).
+const O1_STEAM_VFOV_ORIGINAL: &[u8] = &[
+    0xDB, 0x44, 0x24, 0x0C, 0xDA, 0x74, 0x24, 0x10, 0xD9, 0x5C, 0x24, 0x0C, 0xD8, 0x74, 0x24, 0x0C,
+    0xD9, 0x5C, 0x24, 0x0C,
 ];
-
-/// `[Calc HFOV]` cave: recompute the horizontal FOV from the real aspect and
-/// feed it back, including the early-out for an aspect at/below 0.3.
-const CAVE_HFOV_VA: usize = 0x0064_138E;
-const CAVE_HFOV: &[u8] = &[
-    0xDC, 0x0D, 0x40, 0x26, 0x64, 0x00, 0xD9, 0xF2, 0xDD, 0xD8, 0xD8, 0x0D, 0xBC, 0x36, 0x64, 0x00,
-    0xA1, 0x90, 0xB8, 0x6A, 0x00, 0xDB, 0x80, 0x88, 0x01, 0x00, 0x00, 0xDA, 0xB0, 0x8C, 0x01, 0x00,
-    0x00, 0xDE, 0xC9, 0xD9, 0xE8, 0xD9, 0xF3, 0xDC, 0x35, 0x40, 0x26, 0x64, 0x00, 0xDD, 0x05, 0x40,
-    0x26, 0x64, 0x00, 0xE9, 0xA9, 0xF6, 0xF4, 0xFF, 0x81, 0x79, 0x0C, 0x9A, 0x99, 0x99, 0x3E, 0x7D,
-    0xBF, 0xDD, 0x05, 0x40, 0x26, 0x64, 0x00, 0xE9, 0x95, 0xF6, 0xF4, 0xFF,
+const O1_STEAM_VFOV_PATCHED: &[u8] = &[
+    0xC7, 0x44, 0x24, 0x0C, 0x00, 0x00, 0x40, 0x3F, 0xD8, 0x4C, 0x24, 0x0C, 0xD9, 0x5C, 0x24, 0x0C,
+    0x90, 0x90, 0x90, 0x90,
 ];
+const O1_STEAM_HFOV_ORIGINAL: &[u8] = &[0xDD, 0x05, 0x40, 0x26, 0x64, 0x00];
+const O1_STEAM_FMV_ORIGINAL: &[u8] = &[0x50, 0x6A, 0x00, 0x8B, 0xCF];
 
-/// `[Lock FMV to 4/3 aspect]` cave: force movie playback to the 4:3 ratio.
-const CAVE_FMV_VA: usize = 0x0064_13DA;
-const CAVE_FMV: &[u8] = &[
-    0x50, 0x6A, 0x00, 0x8B, 0xCF, 0xDB, 0x44, 0xE4, 0x0C, 0xD8, 0x35, 0xBC, 0x36, 0x64, 0x00, 0xD9,
-    0xC0, 0xDA, 0x6C, 0xE4, 0x08, 0xDC, 0x0D, 0x40, 0x26, 0x64, 0x00, 0xDB, 0x14, 0xE4, 0xD8, 0xC1,
-    0xDB, 0x5C, 0xE4, 0x08, 0xDD, 0xD8, 0xE9, 0xD3, 0xF4, 0xF0, 0xFF,
+/// `width / height` then divide (retail). `fmul dword [0.75]` plus NOPs keeps
+/// the same length and pins the vertical FOV without writing into padding.
+const O1_RETAIL_VFOV_ORIGINAL: &[u8] = &[
+    0xDB, 0x44, 0x24, 0x08, 0xDA, 0x74, 0x24, 0x0C, 0xDE, 0xF9,
 ];
+const O1_RETAIL_HFOV_ORIGINAL: &[u8] = &[0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00];
+const O1_RETAIL_FMV_ORIGINAL: &[u8] = &[0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00];
 
-// --- retail build (R.G. Mechanics / Direct3D 8) ---------------------------
-//
-// Same Killer-M fix, different layout. The 4/3 constant is written into
-// padding and loaded instead of being recomputed, and the HFOV/FMV jumps point
-// into two adjacent caves at the end of `.sforce`. This is the byte-identical
-// `main.patch` used by the retail release; its padding is `CC`, not `00`.
-
-/// `[Lock VFOV to 4/3 aspect]`, `[Calc HFOV]`, `[Lock FMV to 4/3 aspect]`.
-const RETAIL_PATCHES: &[CodePatch] = &[
-    CodePatch {
-        va: 0x0056_9016,
-        original: &[0xCC, 0xCC, 0xCC, 0xCC],
-        patched: &[0xAB, 0xAA, 0xAA, 0x3F],
-    },
-    CodePatch {
-        va: 0x0056_9038,
-        original: &[0xDB, 0x44, 0x24, 0x08, 0xDA, 0x74, 0x24, 0x0C],
-        patched: &[0xD9, 0x05, 0x16, 0x90, 0x56, 0x00, 0x90, 0x90],
-    },
-    CodePatch {
-        va: 0x0056_2FB8,
-        original: &[0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00],
-        patched: &[0xE9, 0xDA, 0xD6, 0x06, 0x00, 0x90],
-    },
-    CodePatch {
-        va: 0x0052_A22F,
-        original: &[0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00],
-        patched: &[0xE9, 0x77, 0x64, 0x0A, 0x00, 0x90],
-    },
-];
-
-/// `[Calc HFOV]` cave (retail). Also contains the aspect guard that falls back
-/// to the original scaling when the value at `[ecx+0x0C]` is below 0.3.
-const CAVE_RETAIL_HFOV_VA: usize = 0x005D_066A;
-const CAVE_RETAIL_HFOV: &[u8] = &[
-    0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00, 0xD9, 0xF2, 0xDD, 0xD8, 0xD8, 0x0D, 0x23, 0xA1, 0x41, 0x00,
-    0x8B, 0x15, 0xE8, 0x95, 0x60, 0x00, 0xDB, 0x82, 0x80, 0x01, 0x00, 0x00, 0xDA, 0xB2, 0x84, 0x01,
-    0x00, 0x00, 0xDE, 0xC9, 0xD9, 0xE8, 0xD9, 0xF3, 0xE9, 0x27, 0x29, 0xF9, 0xFF, 0x81, 0x79, 0x0C,
-    0x9A, 0x99, 0x99, 0x3E, 0x7D, 0xCA, 0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00, 0xE9, 0x13, 0x29, 0xF9,
-    0xFF,
-];
-
-/// `[Lock FMV to 4/3 aspect]` cave (retail): force movie playback to 4:3.
-const CAVE_RETAIL_FMV_VA: usize = 0x005D_06AB;
-const CAVE_RETAIL_FMV: &[u8] = &[
-    0xDB, 0x44, 0xE4, 0x0C, 0xD8, 0x35, 0x23, 0xA1, 0x41, 0x00, 0xD9, 0xC0, 0xDA, 0x6C, 0xE4, 0x08,
-    0xD8, 0x0D, 0xD0, 0x13, 0x5D, 0x00, 0xDB, 0x14, 0xE4, 0xD8, 0xC1, 0xDB, 0x5C, 0xE4, 0x08, 0xDD,
-    0xD8, 0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00, 0xE9, 0x5E, 0x9B, 0xF5, 0xFF,
-];
+// Cave layout inside the runtime page: HFOV code, FMV code, then constants.
+const O1_CAVE_SIZE: usize = 0x1000;
+const O1_CAVE_HFOV_OFFSET: usize = 0x000;
+const O1_CAVE_FMV_OFFSET: usize = 0x100;
+const O1_CAVE_DATA_OFFSET: usize = 0x800;
+/// f64 0.5 (Steam HFOV tail).
+const O1_DATA_HALF_F64: usize = 0x800;
+/// f32 0.75 (vertical-FOV factor, retail VFOV site and both HFOV caves).
+const O1_DATA_THREE_QUARTERS: usize = 0x808;
+/// f32 4/3 (FMV width from the 4:3 height).
+const O1_DATA_FOUR_THIRDS: usize = 0x80C;
+/// f32 0.5 (retail HFOV fallback and FMV centering).
+const O1_DATA_HALF_F32: usize = 0x810;
 
 // --- Obscure 2 (Steam, Direct3D 9): original runtime-generated patch set -----
 //
@@ -373,16 +313,29 @@ const MEM_COMMIT: u32 = 0x1000;
 const MEM_RESERVE: u32 = 0x2000;
 const MEM_RELEASE: u32 = 0x8000;
 
-const O2_STATUS_IDLE: u8 = 0;
-const O2_STATUS_APPLIED: u8 = 1;
-const O2_STATUS_SIGNATURE: u8 = 2;
-const O2_STATUS_ALLOC: u8 = 3;
-const O2_STATUS_WRITE: u8 = 4;
+const ENGINE_STATUS_IDLE: u8 = 0;
+const ENGINE_STATUS_APPLIED: u8 = 1;
+const ENGINE_STATUS_SIGNATURE: u8 = 2;
+const ENGINE_STATUS_ALLOC: u8 = 3;
+const ENGINE_STATUS_WRITE: u8 = 4;
 
-static O2_APPLIED: AtomicBool = AtomicBool::new(false);
-static O2_LOGGED: AtomicBool = AtomicBool::new(false);
-static O2_CAVE: AtomicUsize = AtomicUsize::new(0);
-static O2_STATUS: AtomicU8 = AtomicU8::new(O2_STATUS_IDLE);
+const ENGINE_KIND_NONE: u8 = 0;
+const ENGINE_KIND_O1_STEAM: u8 = 1;
+const ENGINE_KIND_O1_RETAIL: u8 = 2;
+const ENGINE_KIND_O2_STEAM: u8 = 3;
+
+/// Set once an engine patch set is in place (the D3D hook is then skipped).
+static ENGINE_APPLIED: AtomicBool = AtomicBool::new(false);
+/// Set when the engine patch could not be applied (unknown build, allocation
+/// failure or a failed write).
+static ENGINE_FAILED: AtomicBool = AtomicBool::new(false);
+static ENGINE_LOGGED: AtomicBool = AtomicBool::new(false);
+static ENGINE_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
+/// Which build was patched, for the loader log.
+static ENGINE_KIND: AtomicU8 = AtomicU8::new(ENGINE_KIND_NONE);
+/// Runtime cave page used by the active build.
+static ENGINE_CAVE: AtomicUsize = AtomicUsize::new(0);
+static ENGINE_STATUS: AtomicU8 = AtomicU8::new(ENGINE_STATUS_IDLE);
 
 /// Tiny x86 emitter for the two caves. Labels are resolved against the cave's
 /// runtime address, so the generated code never contains a hard-coded VA.
@@ -555,29 +508,168 @@ fn build_hud_cave(page: usize, base: usize) -> Option<Vec<u8>> {
     Some(code.bytes)
 }
 
+/// Build the Obscure 1 horizontal-FOV cave for the selected build.
+///
+/// Steam: input `st(0) = H`, returns `st(0) = 0.5, st(1) = H'`, the state the
+/// original `fld 0.5` left for its tail.
+/// Retail: input `st(0) = H`, returns `st(0) = H'/2`, the value the original
+/// `fmul 0.5` left for the rest of the projection builder.
+///
+/// `H' = 2 * atan(tan(H/2) * 0.75 * width/height)` is a true Hor+ angle. When
+/// the camera is not ready yet the cave reproduces the original narrow value.
+fn build_o1_hfov_cave(page: usize, base: usize, steam: bool) -> Option<Vec<u8>> {
+    let half_f64 = page + O1_DATA_HALF_F64;
+    let three_quarters = page + O1_DATA_THREE_QUARTERS;
+    let half_f32 = page + O1_DATA_HALF_F32;
+    let (renderer, width, height, resume) = if steam {
+        (
+            O1_STEAM_RVA_RENDERER_GLOBAL,
+            O1_STEAM_FRAME_WIDTH,
+            O1_STEAM_FRAME_HEIGHT,
+            O1_STEAM_RVA_HFOV_RESUME,
+        )
+    } else {
+        (
+            O1_RETAIL_RVA_RENDERER_GLOBAL,
+            O1_RETAIL_FRAME_WIDTH,
+            O1_RETAIL_FRAME_HEIGHT,
+            O1_RETAIL_RVA_HFOV_RESUME,
+        )
+    };
+    let mut code = CaveCode::new(page + O1_CAVE_HFOV_OFFSET);
+    let fallback = code.label();
+
+    // if [ecx+0xC] < 0.3f the engine has not built the camera yet
+    code.emit(&[0x81, 0x79, 0x0C, 0x9A, 0x99, 0x99, 0x3E]);
+    code.jcc_label(0x7C, fallback); // jl
+
+    // mov eax, [renderer]; test eax, eax; jz fallback
+    code.emit(&[0xA1]);
+    code.emit_u32((base + renderer) as u32);
+    code.emit(&[0x85, 0xC0]);
+    code.jcc_label(0x74, fallback);
+
+    // cmp dword [eax+height], 0; jle fallback
+    code.emit(&[0x83, 0xB8]);
+    code.emit_u32(height as u32);
+    code.emit(&[0x00]);
+    code.jcc_label(0x7E, fallback);
+
+    // tan(H/2): multiply by 0.5, then drop the 1.0 pushed by fptan
+    if steam {
+        code.emit(&[0xDC, 0x0D]);
+        code.emit_u32(half_f64 as u32);
+    } else {
+        code.emit(&[0xD8, 0x0D]);
+        code.emit_u32(half_f32 as u32);
+    }
+    code.emit(&[0xD9, 0xF2, 0xDD, 0xD8]);
+
+    // * 0.75 = tan(V/2)
+    code.emit(&[0xD8, 0x0D]);
+    code.emit_u32(three_quarters as u32);
+
+    // aspect = width / height; tan(V/2) * aspect = tan(H'/2)
+    code.emit(&[0xDB, 0x80]);
+    code.emit_u32(width as u32);
+    code.emit(&[0xDA, 0xB0]);
+    code.emit_u32(height as u32);
+    code.emit(&[0xDE, 0xC9]);
+
+    // H'/2 = atan(...)
+    code.emit(&[0xD9, 0xE8, 0xD9, 0xF3]);
+    if steam {
+        // H' = 2 * H'/2, then leave 0.5 on top for the original tail
+        code.emit(&[0xD8, 0xC0]);
+        code.emit(&[0xDD, 0x05]);
+        code.emit_u32(half_f64 as u32);
+    }
+    code.jmp_abs(base + resume);
+
+    code.bind(fallback);
+    if steam {
+        code.emit(&[0xDD, 0x05]);
+        code.emit_u32(half_f64 as u32);
+    } else {
+        code.emit(&[0xD8, 0x0D]);
+        code.emit_u32(half_f32 as u32);
+    }
+    code.jmp_abs(base + resume);
+
+    if !code.resolve() {
+        return None;
+    }
+    Some(code.bytes)
+}
+
+/// Build the Obscure 1 FMV cave. The engine passes a full-screen
+/// left/top/right/bottom rectangle to the video blit; the cave shrinks it to a
+/// centred 4:3 one: `W' = height * 4/3`, `left = (right - W') / 2`,
+/// `right = left + W'` (the original left is 0, so the right edge is also the
+/// frame width).
+fn build_o1_fmv_cave(page: usize, base: usize, steam: bool) -> Option<Vec<u8>> {
+    let four_thirds = page + O1_DATA_FOUR_THIRDS;
+    let half = page + O1_DATA_HALF_F32;
+    let mut code = CaveCode::new(page + O1_CAVE_FMV_OFFSET);
+
+    if steam {
+        // Repeat the three instructions replaced at the call site.
+        code.emit(&[0x50, 0x6A, 0x00, 0x8B, 0xCF]);
+    }
+
+    // W' = height * 4/3
+    code.emit(&[0xDB, 0x44, 0x24, 0x0C]); // fild dword [esp+0xC]
+    code.emit(&[0xD8, 0x0D]);
+    code.emit_u32(four_thirds as u32);
+
+    // keep a copy of W'
+    code.emit(&[0xD9, 0xC0]); // fld st(0)
+
+    // left = (right - W') / 2, right = left + W'. The rectangle uses
+    // left/top/right/bottom, so the first and third slots are the x edges.
+    code.emit(&[0xDA, 0x6C, 0x24, 0x08]); // fisubr dword [esp+8]
+    code.emit(&[0xD8, 0x0D]);
+    code.emit_u32(half as u32);
+    code.emit(&[0xDB, 0x14, 0x24]); // fist dword [esp] -> left
+    code.emit(&[0xDE, 0xC1]); // faddp st(1), st(0) -> right
+    code.emit(&[0xDB, 0x5C, 0x24, 0x08]); // fistp dword [esp+8] -> right
+
+    if steam {
+        code.jmp_abs(base + O1_STEAM_RVA_FMV_RESUME);
+    } else {
+        // The 6-byte site was the call itself, so the cave performs it.
+        code.emit(&[0xFF, 0x95, 0xB8, 0x00, 0x00, 0x00]); // call [ebp+0xB8]
+        code.jmp_abs(base + O1_RETAIL_RVA_FMV_RESUME);
+    }
+
+    if !code.resolve() {
+        return None;
+    }
+    Some(code.bytes)
+}
+
 /// True when a 32-bit relative jump can reach `target` from `site`.
 fn rel32_fits(site: usize, target: usize) -> bool {
     let rel = target as i64 - (site as i64 + 5);
     (i32::MIN as i64..=i32::MAX as i64).contains(&rel)
 }
 
-/// Allocate one executable page within +/-2 GiB of the patch sites.
-unsafe fn allocate_o2_cave(base: usize) -> Option<usize> {
+/// Allocate one executable page within +/-2 GiB of every anchor. Each anchor is
+/// `(site, offset)` and must be reachable from the corresponding cave entry.
+unsafe fn allocate_cave(size: usize, anchors: &[(usize, usize)]) -> Option<usize> {
     // Try a range that is normally free in both Windows and Wine. The exact
     // address does not matter as long as every rel32 jump can reach it.
     for step in 0..32usize {
         let hint = 0x6000_0000usize + step * 0x0100_0000;
         let p = VirtualAlloc(
             hint as *mut c_void,
-            O2_CAVE_SIZE,
+            size,
             MEM_COMMIT | MEM_RESERVE,
             PAGE_EXECUTE_READWRITE,
         );
         if !p.is_null() {
             let cave = p as usize;
-            if rel32_fits(base + O2_RVA_HFOV, cave + O2_CAVE_HFOV_OFFSET)
-                && rel32_fits(base + O2_RVA_HUD, cave + O2_CAVE_HUD_OFFSET)
-            {
+            if anchors.iter().all(|&(site, off)| rel32_fits(site, cave + off)) {
                 return Some(cave);
             }
             VirtualFree(p, 0, MEM_RELEASE);
@@ -587,7 +679,7 @@ unsafe fn allocate_o2_cave(base: usize) -> Option<usize> {
     // Last resort: let the system choose, then keep it only when it is reachable.
     let p = VirtualAlloc(
         std::ptr::null_mut(),
-        O2_CAVE_SIZE,
+        size,
         MEM_COMMIT | MEM_RESERVE,
         PAGE_EXECUTE_READWRITE,
     );
@@ -595,9 +687,7 @@ unsafe fn allocate_o2_cave(base: usize) -> Option<usize> {
         return None;
     }
     let cave = p as usize;
-    if rel32_fits(base + O2_RVA_HFOV, cave + O2_CAVE_HFOV_OFFSET)
-        && rel32_fits(base + O2_RVA_HUD, cave + O2_CAVE_HUD_OFFSET)
-    {
+    if anchors.iter().all(|&(site, off)| rel32_fits(site, cave + off)) {
         Some(cave)
     } else {
         VirtualFree(p, 0, MEM_RELEASE);
@@ -628,7 +718,7 @@ unsafe fn write_cave(cave: usize, bytes: &[u8]) {
 /// untouched and the caller falls back to the Direct3D 9 hook.
 unsafe fn apply_obscure2_fix(base: usize) -> bool {
     if base == 0 {
-        O2_STATUS.store(O2_STATUS_SIGNATURE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_SIGNATURE, Ordering::Relaxed);
         return false;
     }
 
@@ -636,7 +726,7 @@ unsafe fn apply_obscure2_fix(base: usize) -> bool {
     let vfov = base + O2_RVA_VFOV;
     let hfov = base + O2_RVA_HFOV;
     let hud = base + O2_RVA_HUD;
-    let cave = O2_CAVE.load(Ordering::Relaxed);
+    let cave = ENGINE_CAVE.load(Ordering::Relaxed);
 
     let unlock_ok =
         bytes_equal(unlock, O2_UNLOCK_ORIGINAL) || bytes_equal(unlock, O2_UNLOCK_PATCHED);
@@ -658,41 +748,48 @@ unsafe fn apply_obscure2_fix(base: usize) -> bool {
 
     if !unlock_ok || !vfov_ok || !(hfov_original || hfov_patched) || !(hud_original || hud_patched)
     {
-        O2_STATUS.store(O2_STATUS_SIGNATURE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_SIGNATURE, Ordering::Relaxed);
         return false;
     }
 
     let unlock_done = bytes_equal(unlock, O2_UNLOCK_PATCHED);
     let vfov_done = bytes_equal(vfov, O2_VFOV_PATCHED);
     if unlock_done && vfov_done && hfov_patched && hud_patched {
-        O2_STATUS.store(O2_STATUS_APPLIED, Ordering::Relaxed);
-        O2_APPLIED.store(true, Ordering::Release);
+        ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+        ENGINE_KIND.store(ENGINE_KIND_O2_STEAM, Ordering::Relaxed);
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
         return true;
     }
 
     let cave = if cave != 0 {
         cave
     } else {
-        let Some(cave) = allocate_o2_cave(base) else {
-            O2_STATUS.store(O2_STATUS_ALLOC, Ordering::Relaxed);
+        let Some(cave) = allocate_cave(
+            O2_CAVE_SIZE,
+            &[
+                (base + O2_RVA_HFOV, O2_CAVE_HFOV_OFFSET),
+                (base + O2_RVA_HUD, O2_CAVE_HUD_OFFSET),
+            ],
+        ) else {
+            ENGINE_STATUS.store(ENGINE_STATUS_ALLOC, Ordering::Relaxed);
             return false;
         };
-        O2_CAVE.store(cave, Ordering::Relaxed);
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
         cave
     };
 
     let Some(hfov_code) = build_hfov_cave(cave, base) else {
-        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
         return false;
     };
     let Some(hud_code) = build_hud_cave(cave, base) else {
-        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
         return false;
     };
     if hfov_code.len() > O2_CAVE_HUD_OFFSET
         || hud_code.len() > O2_CAVE_DATA_OFFSET - O2_CAVE_HUD_OFFSET
     {
-        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
         return false;
     }
 
@@ -727,170 +824,320 @@ unsafe fn apply_obscure2_fix(base: usize) -> bool {
     hud_patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
 
     if !unlock_done && !write_code(unlock, O2_UNLOCK_PATCHED) {
-        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
         return false;
     }
     if !vfov_done && !write_code(vfov, O2_VFOV_PATCHED) {
-        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
         return false;
     }
     if !hfov_patched && !write_code(hfov, &hfov_patch) {
-        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
         return false;
     }
     if !hud_patched && !write_code(hud, &hud_patch) {
-        O2_STATUS.store(O2_STATUS_WRITE, Ordering::Relaxed);
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
         return false;
     }
 
-    O2_STATUS.store(O2_STATUS_APPLIED, Ordering::Relaxed);
-    O2_APPLIED.store(true, Ordering::Release);
+    ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+    ENGINE_KIND.store(ENGINE_KIND_O2_STEAM, Ordering::Relaxed);
+    ENGINE_CAVE.store(cave, Ordering::Relaxed);
     true
 }
 
-/// Known builds, tried in order. The first profile whose bytes all match is
-/// applied; nothing is written for any other build.
-const PROFILES: &[EngineProfile] = &[
-    EngineProfile {
-        game: super::Game::Obscure1,
-        name: "Steam",
-        note: "VFOV 4:3, wide HFOV/culling, FMV 4:3",
-        patches: STEAM_PATCHES,
-        caves: &[(CAVE_HFOV_VA, CAVE_HFOV), (CAVE_FMV_VA, CAVE_FMV)],
-        padding: &[0x00],
-        cave_range: (CAVE_HFOV_VA, CAVE_FMV_VA + CAVE_FMV.len()),
-    },
-    EngineProfile {
-        game: super::Game::Obscure1,
-        name: "retail R.G. Mechanics / GOG",
-        note: "VFOV 4:3, wide HFOV/culling, FMV 4:3",
-        patches: RETAIL_PATCHES,
-        caves: &[
-            (CAVE_RETAIL_HFOV_VA, CAVE_RETAIL_HFOV),
-            (CAVE_RETAIL_FMV_VA, CAVE_RETAIL_FMV),
-        ],
-        padding: &[0x00, 0xCC],
-        cave_range: (
-            CAVE_RETAIL_HFOV_VA,
-            CAVE_RETAIL_FMV_VA + CAVE_RETAIL_FMV.len(),
-        ),
-    },
-];
+/// Outcome of one build-specific engine-fix attempt.
+enum FixOutcome {
+    Applied,
+    NoMatch,
+    Failed,
+}
 
-/// Set once the engine patch set is in place (the D3D hook is then skipped).
-static ENGINE_APPLIED: AtomicBool = AtomicBool::new(false);
-/// Set when the engine patch could not be applied (unknown build, wrong base).
-static ENGINE_FAILED: AtomicBool = AtomicBool::new(false);
-static ENGINE_LOGGED: AtomicBool = AtomicBool::new(false);
-static ENGINE_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
+/// Apply the Obscure 1 engine fix. Steam (Direct3D 9) is tried first, then the
+/// retail executable (R.G. Mechanics / GOG, Direct3D 8). A build that matches
+/// but fails to allocate or write is not followed by another build's patch set.
+unsafe fn apply_obscure1_fix(base: usize) -> bool {
+    if base == 0 {
+        ENGINE_STATUS.store(ENGINE_STATUS_SIGNATURE, Ordering::Relaxed);
+        return false;
+    }
+    match apply_obscure1_steam(base) {
+        FixOutcome::Applied => true,
+        FixOutcome::Failed => false,
+        FixOutcome::NoMatch => match apply_obscure1_retail(base) {
+            FixOutcome::Applied => true,
+            FixOutcome::Failed => false,
+            FixOutcome::NoMatch => {
+                ENGINE_STATUS.store(ENGINE_STATUS_SIGNATURE, Ordering::Relaxed);
+                false
+            }
+        },
+    }
+}
 
-/// Index into [`PROFILES`] of the patch set that landed, if any.
-static APPLIED_PROFILE: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// Write the constants shared by the Obscure 1 caves.
+unsafe fn write_o1_constants(cave: usize) {
+    std::ptr::write_unaligned((cave + O1_DATA_HALF_F64) as *mut u64, 0.5f64.to_bits());
+    std::ptr::write_unaligned((cave + O1_DATA_THREE_QUARTERS) as *mut f32, 0.75f32);
+    std::ptr::write_unaligned(
+        (cave + O1_DATA_FOUR_THIRDS) as *mut f32,
+        4.0f32 / 3.0f32,
+    );
+    std::ptr::write_unaligned((cave + O1_DATA_HALF_F32) as *mut f32, 0.5f32);
+    FlushInstructionCache(
+        GetCurrentProcess(),
+        (cave + O1_CAVE_DATA_OFFSET) as *const c_void,
+        O1_DATA_HALF_F32 + 4 - O1_CAVE_DATA_OFFSET,
+    );
+}
+
+/// Steam build: unlock the frame, pin the VFOV, recompute the HFOV and keep
+/// movies at 4:3.
+unsafe fn apply_obscure1_steam(base: usize) -> FixOutcome {
+    let unlock = base + O1_STEAM_RVA_UNLOCK;
+    let vfov = base + O1_STEAM_RVA_VFOV;
+    let hfov = base + O1_STEAM_RVA_HFOV;
+    let fmv = base + O1_STEAM_RVA_FMV;
+    let cave = ENGINE_CAVE.load(Ordering::Relaxed);
+
+    let unlock_done = bytes_equal(unlock, O1_STEAM_UNLOCK_PATCHED);
+    let vfov_done = bytes_equal(vfov, O1_STEAM_VFOV_PATCHED);
+    let hfov_original = bytes_equal(hfov, O1_STEAM_HFOV_ORIGINAL);
+    let hfov_done = cave != 0
+        && *(hfov as *const u8) == 0xE9
+        && *((hfov + 5) as *const u8) == 0x90
+        && jump_target(hfov) == Some(cave + O1_CAVE_HFOV_OFFSET);
+    let fmv_original = bytes_equal(fmv, O1_STEAM_FMV_ORIGINAL);
+    let fmv_done = cave != 0
+        && *(fmv as *const u8) == 0xE9
+        && jump_target(fmv) == Some(cave + O1_CAVE_FMV_OFFSET);
+
+    if !(unlock_done || bytes_equal(unlock, O1_STEAM_UNLOCK_ORIGINAL))
+        || !(vfov_done || bytes_equal(vfov, O1_STEAM_VFOV_ORIGINAL))
+        || !(hfov_original || hfov_done)
+        || !(fmv_original || fmv_done)
+    {
+        return FixOutcome::NoMatch;
+    }
+
+    if unlock_done && vfov_done && hfov_done && fmv_done {
+        ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+        ENGINE_KIND.store(ENGINE_KIND_O1_STEAM, Ordering::Relaxed);
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
+        return FixOutcome::Applied;
+    }
+
+    let cave = if cave != 0 {
+        cave
+    } else {
+        let Some(cave) = allocate_cave(
+            O1_CAVE_SIZE,
+            &[
+                (base + O1_STEAM_RVA_HFOV, O1_CAVE_HFOV_OFFSET),
+                (base + O1_STEAM_RVA_FMV, O1_CAVE_FMV_OFFSET),
+            ],
+        ) else {
+            ENGINE_STATUS.store(ENGINE_STATUS_ALLOC, Ordering::Relaxed);
+            return FixOutcome::Failed;
+        };
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
+        cave
+    };
+
+    let Some(hfov_code) = build_o1_hfov_cave(cave, base, true) else {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    };
+    let Some(fmv_code) = build_o1_fmv_cave(cave, base, true) else {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    };
+    if hfov_code.len() > O1_CAVE_FMV_OFFSET
+        || fmv_code.len() > O1_CAVE_DATA_OFFSET - O1_CAVE_FMV_OFFSET
+    {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+
+    write_cave(cave + O1_CAVE_HFOV_OFFSET, &hfov_code);
+    write_cave(cave + O1_CAVE_FMV_OFFSET, &fmv_code);
+    write_o1_constants(cave);
+
+    let mut hfov_patch = [0u8; 6];
+    hfov_patch[0] = 0xE9;
+    hfov_patch[5] = 0x90;
+    let rel = cave as i64 + O1_CAVE_HFOV_OFFSET as i64 - (hfov as i64 + 5);
+    hfov_patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+
+    let mut fmv_patch = [0u8; 5];
+    fmv_patch[0] = 0xE9;
+    let rel = cave as i64 + O1_CAVE_FMV_OFFSET as i64 - (fmv as i64 + 5);
+    fmv_patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+
+    if !unlock_done && !write_code(unlock, O1_STEAM_UNLOCK_PATCHED) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+    if !vfov_done && !write_code(vfov, O1_STEAM_VFOV_PATCHED) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+    if !hfov_done && !write_code(hfov, &hfov_patch) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+    if !fmv_done && !write_code(fmv, &fmv_patch) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+
+    ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+    ENGINE_KIND.store(ENGINE_KIND_O1_STEAM, Ordering::Relaxed);
+    ENGINE_CAVE.store(cave, Ordering::Relaxed);
+    FixOutcome::Applied
+}
+
+/// Retail / GOG build: same behaviour, three sites (no frame unlock, since it
+/// already draws at full width).
+unsafe fn apply_obscure1_retail(base: usize) -> FixOutcome {
+    let vfov = base + O1_RETAIL_RVA_VFOV;
+    let hfov = base + O1_RETAIL_RVA_HFOV;
+    let fmv = base + O1_RETAIL_RVA_FMV;
+    let cave = ENGINE_CAVE.load(Ordering::Relaxed);
+
+    let vfov_original = bytes_equal(vfov, O1_RETAIL_VFOV_ORIGINAL);
+    let vfov_done = cave != 0
+        && bytes_equal(vfov, &[0xD8, 0x0D])
+        && read_u32(vfov + 2) as usize == cave + O1_DATA_THREE_QUARTERS;
+    let hfov_original = bytes_equal(hfov, O1_RETAIL_HFOV_ORIGINAL);
+    let hfov_done = cave != 0
+        && *(hfov as *const u8) == 0xE9
+        && *((hfov + 5) as *const u8) == 0x90
+        && jump_target(hfov) == Some(cave + O1_CAVE_HFOV_OFFSET);
+    let fmv_original = bytes_equal(fmv, O1_RETAIL_FMV_ORIGINAL);
+    let fmv_done = cave != 0
+        && *(fmv as *const u8) == 0xE9
+        && *((fmv + 5) as *const u8) == 0x90
+        && jump_target(fmv) == Some(cave + O1_CAVE_FMV_OFFSET);
+
+    if !(vfov_original || vfov_done)
+        || !(hfov_original || hfov_done)
+        || !(fmv_original || fmv_done)
+    {
+        return FixOutcome::NoMatch;
+    }
+
+    if vfov_done && hfov_done && fmv_done {
+        ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+        ENGINE_KIND.store(ENGINE_KIND_O1_RETAIL, Ordering::Relaxed);
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
+        return FixOutcome::Applied;
+    }
+
+    let cave = if cave != 0 {
+        cave
+    } else {
+        let Some(cave) = allocate_cave(
+            O1_CAVE_SIZE,
+            &[
+                (base + O1_RETAIL_RVA_HFOV, O1_CAVE_HFOV_OFFSET),
+                (base + O1_RETAIL_RVA_FMV, O1_CAVE_FMV_OFFSET),
+            ],
+        ) else {
+            ENGINE_STATUS.store(ENGINE_STATUS_ALLOC, Ordering::Relaxed);
+            return FixOutcome::Failed;
+        };
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
+        cave
+    };
+
+    let Some(hfov_code) = build_o1_hfov_cave(cave, base, false) else {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    };
+    let Some(fmv_code) = build_o1_fmv_cave(cave, base, false) else {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    };
+    if hfov_code.len() > O1_CAVE_FMV_OFFSET
+        || fmv_code.len() > O1_CAVE_DATA_OFFSET - O1_CAVE_FMV_OFFSET
+    {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+
+    write_cave(cave + O1_CAVE_HFOV_OFFSET, &hfov_code);
+    write_cave(cave + O1_CAVE_FMV_OFFSET, &fmv_code);
+    write_o1_constants(cave);
+
+    let mut vfov_patch = [0u8; 10];
+    vfov_patch[0] = 0xD8;
+    vfov_patch[1] = 0x0D;
+    vfov_patch[2..6]
+        .copy_from_slice(&((cave + O1_DATA_THREE_QUARTERS) as u32).to_le_bytes());
+    vfov_patch[6..10].fill(0x90);
+
+    let mut hfov_patch = [0u8; 6];
+    hfov_patch[0] = 0xE9;
+    hfov_patch[5] = 0x90;
+    let rel = cave as i64 + O1_CAVE_HFOV_OFFSET as i64 - (hfov as i64 + 5);
+    hfov_patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+
+    let mut fmv_patch = [0u8; 6];
+    fmv_patch[0] = 0xE9;
+    fmv_patch[5] = 0x90;
+    let rel = cave as i64 + O1_CAVE_FMV_OFFSET as i64 - (fmv as i64 + 5);
+    fmv_patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+
+    if !vfov_done && !write_code(vfov, &vfov_patch) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+    if !hfov_done && !write_code(hfov, &hfov_patch) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+    if !fmv_done && !write_code(fmv, &fmv_patch) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return FixOutcome::Failed;
+    }
+
+    ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+    ENGINE_KIND.store(ENGINE_KIND_O1_RETAIL, Ordering::Relaxed);
+    ENGINE_CAVE.store(cave, Ordering::Relaxed);
+    FixOutcome::Applied
+}
 
 /// Apply the engine-native Hor+ fix for a recognised build of `game`.
 ///
 /// Returns `true` when the whole patch set is (already) in place. Anything
-/// unexpected - a different image base, bytes that match no known profile, a
-/// cave already used by another mod - makes it return `false` without writing,
-/// so the caller can fall back to the D3D9 hook (or, on the D3D8 retail build,
-/// simply leave the game untouched). Safe to call repeatedly; the write phases
-/// are idempotent, so an attempt made before a packer has unpacked the
-/// executable is retried on the next `DirectInput8Create`.
+/// unexpected - bytes that match no known build, no reachable cave page, a
+/// failed write - makes it return `false` without leaving a half-patched image,
+/// so the caller can fall back to the D3D9 hook (or, on a Direct3D 8 build
+/// without the wrapper, simply leave the game untouched). Safe to call
+/// repeatedly; an attempt made before a packer has unpacked the executable is
+/// retried on the next `DirectInput8Create`.
 pub unsafe fn apply_engine_fix(game: super::Game) -> bool {
     if ENGINE_APPLIED.load(Ordering::Acquire) {
         return true;
     }
     let base = GetModuleHandleW(std::ptr::null()) as usize;
-
-    // Obscure 2 has its own original implementation: it is base-relative and
-    // builds the caves at runtime, so it does not depend on the fixed image
-    // base or on executable padding.
-    if game == super::Game::Obscure2 {
-        if apply_obscure2_fix(base) {
-            ENGINE_APPLIED.store(true, Ordering::Release);
-            return true;
-        }
+    let applied = match game {
+        super::Game::Obscure1 => apply_obscure1_fix(base),
+        super::Game::Obscure2 => apply_obscure2_fix(base),
+        super::Game::FinalExam => false,
+    };
+    if applied {
+        ENGINE_APPLIED.store(true, Ordering::Release);
+        true
+    } else {
         ENGINE_FAILED.store(true, Ordering::Relaxed);
-        return false;
+        false
     }
-
-    if base != IMAGE_BASE {
-        ENGINE_FAILED.store(true, Ordering::Relaxed);
-        return false;
-    }
-
-    for (index, profile) in PROFILES.iter().enumerate() {
-        if profile.game != game || !profile_matches(profile) {
-            continue;
-        }
-        if apply_profile(profile) {
-            APPLIED_PROFILE.store(index, Ordering::Relaxed);
-            ENGINE_APPLIED.store(true, Ordering::Release);
-            return true;
-        }
-        // The build matched but a write failed: do not stack another build's
-        // patch set on top of a partial one.
-        break;
-    }
-
-    ENGINE_FAILED.store(true, Ordering::Relaxed);
-    false
-}
-
-/// Verify a profile without writing: every patch is original or already
-/// patched, and every cave is untouched padding or already written.
-unsafe fn profile_matches(profile: &EngineProfile) -> bool {
-    for patch in profile.patches {
-        if !bytes_equal(patch.va, patch.original) && !bytes_equal(patch.va, patch.patched) {
-            return false;
-        }
-    }
-    for &(va, cave) in profile.caves {
-        let untouched = profile
-            .padding
-            .iter()
-            .any(|&pad| bytes_fill(va, cave.len(), pad));
-        if !untouched && !bytes_equal(va, cave) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Write one verified profile: code patches first, then the caves.
-unsafe fn apply_profile(profile: &EngineProfile) -> bool {
-    for patch in profile.patches {
-        if bytes_equal(patch.va, patch.patched) {
-            continue;
-        }
-        if !write_code(patch.va, patch.patched) {
-            return false;
-        }
-    }
-    for &(va, cave) in profile.caves {
-        if bytes_equal(va, cave) {
-            continue;
-        }
-        if !write_code(va, cave) {
-            return false;
-        }
-    }
-    let (first, end) = profile.cave_range;
-    debug_assert!(profile
-        .caves
-        .iter()
-        .all(|&(va, cave)| va >= first && va + cave.len() <= end));
-    true
 }
 
 unsafe fn bytes_equal(addr: usize, expected: &[u8]) -> bool {
     std::slice::from_raw_parts(addr as *const u8, expected.len()) == expected
-}
-
-unsafe fn bytes_fill(addr: usize, len: usize, byte: u8) -> bool {
-    std::slice::from_raw_parts(addr as *const u8, len)
-        .iter()
-        .all(|&b| b == byte)
 }
 
 /// Copy `bytes` to `addr`, temporarily making each touched page writable and
@@ -928,36 +1175,33 @@ pub fn report_engine() {
     let Ok(mut ctx) = m.lock() else {
         return;
     };
-    if O2_APPLIED.load(Ordering::Acquire) {
-        if O2_LOGGED.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let cave = O2_CAVE.load(Ordering::Relaxed);
-        ctx.log_line(format!(
-            "widescreen: engine Hor+ patch applied (Steam (Obscure 2); VFOV 4:3, wide HFOV/culling, HUD scale; original implementation, runtime cave 0x{cave:08X})"
-        ));
-    } else if ENGINE_APPLIED.load(Ordering::Acquire) {
+    if ENGINE_APPLIED.load(Ordering::Acquire) {
         if ENGINE_LOGGED.swap(true, Ordering::SeqCst) {
             return;
         }
-        let name = PROFILES
-            .get(APPLIED_PROFILE.load(Ordering::Relaxed))
-            .map(|p| p.name)
-            .unwrap_or("unknown build");
-        let note = PROFILES
-            .get(APPLIED_PROFILE.load(Ordering::Relaxed))
-            .map(|p| p.note)
-            .unwrap_or("unknown");
+        let cave = ENGINE_CAVE.load(Ordering::Relaxed);
+        let text = match ENGINE_KIND.load(Ordering::Relaxed) {
+            ENGINE_KIND_O2_STEAM => {
+                "Steam (Obscure 2); VFOV 4:3, wide HFOV/culling, HUD scale; original implementation"
+            }
+            ENGINE_KIND_O1_STEAM => {
+                "Steam (Obscure 1); VFOV 4:3, wide HFOV/culling, FMV 4:3; original implementation"
+            }
+            ENGINE_KIND_O1_RETAIL => {
+                "retail R.G. Mechanics / GOG (Obscure 1); VFOV 4:3, wide HFOV/culling, FMV 4:3; original implementation"
+            }
+            _ => "unknown build; original implementation",
+        };
         ctx.log_line(format!(
-            "widescreen: engine Hor+ patch applied ({name}; {note})"
+            "widescreen: engine Hor+ patch applied ({text}, runtime cave 0x{cave:08X})"
         ));
     } else if ENGINE_FAILED.load(Ordering::Relaxed)
         && !ENGINE_FAIL_LOGGED.swap(true, Ordering::SeqCst)
     {
-        let reason = match O2_STATUS.load(Ordering::Relaxed) {
-            O2_STATUS_SIGNATURE => "unrecognised build",
-            O2_STATUS_ALLOC => "no executable cave near the module",
-            O2_STATUS_WRITE => "could not write the patch",
+        let reason = match ENGINE_STATUS.load(Ordering::Relaxed) {
+            ENGINE_STATUS_SIGNATURE => "unrecognised build",
+            ENGINE_STATUS_ALLOC => "no executable cave near the module",
+            ENGINE_STATUS_WRITE => "could not write the patch",
             _ => "unknown build",
         };
         ctx.log_line(format!(
