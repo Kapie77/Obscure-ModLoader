@@ -5,12 +5,22 @@
 //! `video_cfg.dat` / `options.xml` alone only stretches the image: the 3D scene
 //! keeps the original field of view.
 //!
-//! This module hooks the Direct3D 9 entry points at the COM level:
+//! The engine is patched in memory when the build is recognised
+//! ([`apply_engine_fix`]): Obscure 1 (Steam and the R.G. Mechanics/GOG retail
+//! executable) gets a real Hor+ camera, and Obscure 2 gets the same for the
+//! Steam build and a square-pixel fix for the anamorphic retail build.
 //!
-//! 1. the main module's IAT entry for `d3d9.dll!Direct3DCreate9`;
-//! 2. `IDirect3D9::CreateDevice` on the returned object, to get the device;
-//! 3. `IDirect3DDevice9::SetTransform` on the device vtable;
-//! 4. `IDirect3DDevice9::SetViewport` to widen the pillarboxed 3D viewport.
+//! Builds without an engine profile fall back to a COM-level projection hook:
+//!
+//! 1. the main module's IAT entry for `d3d9.dll!Direct3DCreate9` (Direct3D 9
+//!    builds, and Direct3D 8 builds running through the `d3d8to9` wrapper);
+//! 2. `d3d8.dll!Direct3DCreate8` patched in place on native Direct3D 8 builds.
+//!    The import table cannot be used there because a packer such as StarForce
+//!    rebuilds it and strips the name table (the PC demo does this);
+//! 3. `IDirect3D9::CreateDevice` / `IDirect3D8::CreateDevice` on the returned
+//!    object, to get the device;
+//! 4. `SetTransform` on the device vtable;
+//! 5. `SetViewport` to widen the pillarboxed 3D viewport.
 //!
 //! Only `D3DTS_PROJECTION` is touched. The vertical scale (`m[5]`) is kept and
 //! the horizontal scale becomes `m[5] / aspect` (Hor+), where the aspect comes
@@ -26,16 +36,17 @@
 //! The D3D hook only widens what the GPU draws. The engine keeps culling the
 //! world against its own 4:3 field of view, so props that only become visible
 //! in the extra side bands are dropped until the player walks them into the old
-//! view. That is why Obscure 1 gets a different treatment in
-//! [`apply_engine_fix`]: the engine itself is patched to render a real Hor+
-//! camera (pin the vertical FOV to the 4:3 reference and recompute the
-//! horizontal FOV from the real wide aspect; the Steam build also unlocks its
-//! internal frame to the back buffer). The horizontal FOV also feeds the
-//! culling frustum, so the side bands are no longer culled. When a known patch
-//! set matches, the generic D3D hook is skipped; otherwise the hook is the
-//! fallback (Direct3D 9 only, so a Direct3D 8 build needs the engine patch or
-//! the d3d8to9 wrapper; GOG ships the same executable as the R.G. Mechanics
-//! retail build, so it uses that engine patch).
+//! view. The engine patches also fix the culling frustum, which is why they are
+//! preferred. On the Direct3D 8 Obscure 1 builds the inline hook is installed
+//! even when an engine patch matched, because the retail aspect refresh needs
+//! the device; the projection hook itself then stays inactive.
+//!
+//! The Obscure 2 retail build is anamorphic: it always renders with a 4:3
+//! horizontal/vertical ratio and stretches that frame to the back buffer. Its
+//! engine patch only repoints the numerator of the projection's horizontal
+//! scale to a runtime float, `(height/width) * 4/3`, so the frame reaches the
+//! back buffer with square pixels; the vertical FOV is untouched and the 2D
+//! layers and Bink videos keep their original behaviour.
 //!
 //! The caller's matrix is never modified: an adjusted copy is handed to the
 //! real `SetTransform`. That also avoids compounding the change when the engine
@@ -64,9 +75,31 @@ const IDX_SET_VIEWPORT: usize = 47;
 /// `IDirect3DDevice9` vtable index of `GetTransform`.
 const IDX_GET_TRANSFORM: usize = 45;
 
+// Direct3D 8 uses the same COM layout but with the original device interface,
+// so the indices are smaller. Used for the retail Russian release of Obscure 2
+// and for the Obscure 1 demo, whose code is packed and has no engine patch set.
+/// `IDirect3D8` vtable index of `CreateDevice`.
+///
+/// The Microsoft `d3d8.dll` thunk (10.0.19041) has one extra method between
+/// `GetDeviceCaps` (index 13) and `CreateDevice`, so the real call lands on
+/// slot 15.  Verified against the shipped library: slot 14 takes a single
+/// argument (`ret 8`), slot 15 takes seven dwords (`ret 0x1c`) and validates
+/// `D3DPRESENT_PARAMETERS`.  The game itself calls `[vtable+0x3C]` to create
+/// the device (`OBSCURE2.exe` at `0x5CD2A4`).
+const IDX_CREATE_DEVICE8: usize = 15;
+/// `IDirect3DDevice8` vtable index of `SetTransform`.
+const IDX_SET_TRANSFORM8: usize = 38;
+/// `IDirect3DDevice8` vtable index of `GetTransform`.
+const IDX_GET_TRANSFORM8: usize = 39;
+/// `IDirect3DDevice8` vtable index of `SetViewport`.
+const IDX_SET_VIEWPORT8: usize = 41;
+/// `IDirect3DDevice8` vtable index of `GetViewport`.
+const IDX_GET_VIEWPORT8: usize = 42;
+
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HModule;
+    fn GetProcAddress(module: HModule, name: *const u8) -> *mut c_void;
     fn GetCurrentProcess() -> HModule;
     fn VirtualProtect(addr: *mut c_void, size: usize, new_protect: u32, old: *mut u32) -> i32;
     fn VirtualAlloc(
@@ -137,6 +170,15 @@ static REAL_CREATE9: AtomicUsize = AtomicUsize::new(0);
 static REAL_CREATE_DEVICE: AtomicUsize = AtomicUsize::new(0);
 static REAL_SET_TRANSFORM: AtomicUsize = AtomicUsize::new(0);
 static REAL_SET_VIEWPORT: AtomicUsize = AtomicUsize::new(0);
+
+/// Direct3D 8 counterparts, installed when the module imports `d3d8.dll`.
+static REAL_CREATE8: AtomicUsize = AtomicUsize::new(0);
+static REAL_CREATE_DEVICE8: AtomicUsize = AtomicUsize::new(0);
+static REAL_SET_TRANSFORM8: AtomicUsize = AtomicUsize::new(0);
+static REAL_SET_VIEWPORT8: AtomicUsize = AtomicUsize::new(0);
+/// `true` when the hook is the Direct3D 8 variant (only for the log).
+static D3D8_ACTIVE: AtomicBool = AtomicBool::new(false);
+static CREATE8_LOGGED: AtomicBool = AtomicBool::new(false);
 /// Log the first pillarbox expansion once, so a test run can confirm it.
 static EXPAND_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -309,6 +351,38 @@ const O2_CAVE_HFOV_OFFSET: usize = 0x000;
 const O2_CAVE_HUD_OFFSET: usize = 0x100;
 const O2_CAVE_DATA_OFFSET: usize = 0x800;
 
+// ---------------------------------------------------------------------------
+// Obscure 2 retail (original 2007 disc, R.G. Mechanics re-release): one
+// perspective builder shared by the whole renderer.
+// ---------------------------------------------------------------------------
+//
+// `0x5B1ED0` builds the projection matrix: `m[0] = 1 / tan(hfov/2)` and
+// `m[5] = 1 / tan(vfov/2)`, both through `fdivr dword ptr [0x6326F8]` (1.0).
+// The camera keeps `tan(vfov/2) = tan(hfov/2) * 0.75` - a hard-coded 4:3 frame -
+// so `m[0]/m[5]` is always 0.75 and the 4:3 image is stretched to the back
+// buffer. Pointing the numerator of `m[0]` at our own float and keeping it at
+// `height/width * 4/3` makes `m[0] = m[5] / aspect`: the vertical FOV is
+// untouched, the horizontal FOV covers the real screen and pixels stay square.
+const O2_RETAIL_RVA_PROJ: usize = 0x001B_1ED0;
+/// `fdivr dword ptr [0x6326F8]` that produces the horizontal scale.
+const O2_RETAIL_RVA_M0_NUM: usize = 0x001B_1F7E;
+
+const O2_RETAIL_PROJ_SIGNATURE: &[u8] = &[
+    0x83, 0xEC, 0x08, // sub esp, 8
+    0xD9, 0x41, 0x0C, // fld dword ptr [ecx + 0xc]      (horizontal FOV)
+    0x33, 0xC0, // xor eax, eax
+    0xD8, 0x0D, 0x1C, 0x27, 0x63, 0x00, // fmul dword ptr [0x63271c] (0.5)
+    0xD9, 0x41, 0x10, // fld dword ptr [ecx + 0x10]     (vertical FOV)
+    0xD8, 0x0D, 0x1C, 0x27, 0x63, 0x00, // fmul dword ptr [0x63271c] (0.5)
+    0xD9, 0x5C, 0x24, 0x04, // fstp dword ptr [esp + 4]
+];
+const O2_RETAIL_M0_ORIGINAL: &[u8] = &[0xD8, 0x3D, 0xF8, 0x26, 0x63, 0x00];
+/// `fstp dword ptr [ecx + 0x8c]` (the horizontal scale) - present exactly once
+/// in the executable, which makes the builder unambiguous.
+const O2_RETAIL_M0_STORE: &[u8] = &[0xD9, 0x99, 0x8C, 0x00, 0x00, 0x00];
+/// Offset inside the cave page of the single precision aspect factor.
+const O2_RETAIL_CAVE_ASPECT: usize = 0x800;
+
 const MEM_COMMIT: u32 = 0x1000;
 const MEM_RESERVE: u32 = 0x2000;
 const MEM_RELEASE: u32 = 0x8000;
@@ -323,6 +397,7 @@ const ENGINE_KIND_NONE: u8 = 0;
 const ENGINE_KIND_O1_STEAM: u8 = 1;
 const ENGINE_KIND_O1_RETAIL: u8 = 2;
 const ENGINE_KIND_O2_STEAM: u8 = 3;
+const ENGINE_KIND_O2_RETAIL: u8 = 4;
 
 /// Set once an engine patch set is in place (the D3D hook is then skipped).
 static ENGINE_APPLIED: AtomicBool = AtomicBool::new(false);
@@ -716,7 +791,11 @@ unsafe fn write_cave(cave: usize, bytes: &[u8]) {
 /// patch set is in place. Nothing is written unless all four sites are the
 /// expected bytes (or already our patched form), so an unknown build is left
 /// untouched and the caller falls back to the Direct3D 9 hook.
-unsafe fn apply_obscure2_fix(base: usize) -> bool {
+/// Obscure 2 Steam build. Returns `false` both when the running executable is
+/// not this build (`ENGINE_STATUS_SIGNATURE`) and when a matched build could
+/// not be patched (`ENGINE_STATUS_ALLOC` / `ENGINE_STATUS_WRITE`); the status
+/// is how the caller tells the two cases apart.
+unsafe fn apply_obscure2_steam(base: usize) -> bool {
     if base == 0 {
         ENGINE_STATUS.store(ENGINE_STATUS_SIGNATURE, Ordering::Relaxed);
         return false;
@@ -844,6 +923,117 @@ unsafe fn apply_obscure2_fix(base: usize) -> bool {
     ENGINE_KIND.store(ENGINE_KIND_O2_STEAM, Ordering::Relaxed);
     ENGINE_CAVE.store(cave, Ordering::Relaxed);
     true
+}
+
+/// Keep the cached aspect factor of the Obscure 2 retail patch in sync with the
+/// real back buffer. The builder reads it every time it rebuilds the matrix, so
+/// writing it here also covers a resolution change that recreates the device.
+unsafe fn refresh_o2_retail_aspect() {
+    if ENGINE_KIND.load(Ordering::Relaxed) != ENGINE_KIND_O2_RETAIL {
+        return;
+    }
+    let cave = ENGINE_CAVE.load(Ordering::Relaxed);
+    if cave == 0 {
+        return;
+    }
+    let packed = BACK_BUFFER.load(Ordering::Relaxed);
+    let width = packed >> 16;
+    let height = packed & 0xFFFF;
+    // tan(v/2) = tan(h/2) * 3/4 is baked into the camera, so the horizontal
+    // scale has to be multiplied by (height/width) * 4/3 to end up with
+    // m[0] = m[5] / aspect. Without a known back buffer the factor stays 1.
+    let factor = if width > 0 && height > 0 {
+        (height as f32 / width as f32) * (4.0 / 3.0)
+    } else {
+        1.0
+    };
+    std::ptr::write_unaligned((cave + O2_RETAIL_CAVE_ASPECT) as *mut f32, factor);
+}
+
+/// Obscure 2 retail (original disc / R.G. Mechanics): repoint the numerator of
+/// the horizontal projection scale at our own constant. Only the camera
+/// projection changes; the 2D/HUD path and the 16:9 Bink videos are untouched.
+unsafe fn apply_obscure2_retail(base: usize) -> bool {
+    if base == 0 {
+        ENGINE_STATUS.store(ENGINE_STATUS_SIGNATURE, Ordering::Relaxed);
+        return false;
+    }
+
+    let proj = base + O2_RETAIL_RVA_PROJ;
+    let m0 = base + O2_RETAIL_RVA_M0_NUM;
+    let cave = ENGINE_CAVE.load(Ordering::Relaxed);
+
+    // The builder must be the expected one and the horizontal store must exist
+    // right where the disassembly puts it; together they identify the build.
+    let signature_ok = bytes_equal(proj, O2_RETAIL_PROJ_SIGNATURE)
+        && bytes_equal(m0 + 6, O2_RETAIL_M0_STORE);
+
+    let m0_original = bytes_equal(m0, O2_RETAIL_M0_ORIGINAL);
+    let m0_patched = cave != 0
+        && bytes_equal(m0, &[0xD8, 0x3D])
+        && read_u32(m0 + 2) as usize == cave + O2_RETAIL_CAVE_ASPECT;
+
+    if !signature_ok || !(m0_original || m0_patched) {
+        ENGINE_STATUS.store(ENGINE_STATUS_SIGNATURE, Ordering::Relaxed);
+        return false;
+    }
+
+    if m0_patched {
+        ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+        ENGINE_KIND.store(ENGINE_KIND_O2_RETAIL, Ordering::Relaxed);
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
+        install();
+        refresh_o2_retail_aspect();
+        return true;
+    }
+
+    let cave = if cave != 0 {
+        cave
+    } else {
+        // The instruction carries an absolute operand, so the page only has to
+        // be a valid 32-bit address - no rel32 reachability constraint.
+        let Some(cave) = allocate_cave(O2_CAVE_SIZE, &[]) else {
+            ENGINE_STATUS.store(ENGINE_STATUS_ALLOC, Ordering::Relaxed);
+            return false;
+        };
+        ENGINE_CAVE.store(cave, Ordering::Relaxed);
+        cave
+    };
+
+    std::ptr::write_unaligned((cave + O2_RETAIL_CAVE_ASPECT) as *mut f32, 1.0f32);
+
+    let mut patch = [0u8; 6];
+    patch[0] = 0xD8;
+    patch[1] = 0x3D;
+    patch[2..6].copy_from_slice(&((cave + O2_RETAIL_CAVE_ASPECT) as u32).to_le_bytes());
+    if !write_code(m0, &patch) {
+        ENGINE_STATUS.store(ENGINE_STATUS_WRITE, Ordering::Relaxed);
+        return false;
+    }
+
+    ENGINE_STATUS.store(ENGINE_STATUS_APPLIED, Ordering::Relaxed);
+    ENGINE_KIND.store(ENGINE_KIND_O2_RETAIL, Ordering::Relaxed);
+    ENGINE_CAVE.store(cave, Ordering::Relaxed);
+    // The aspect factor is derived from the device's back buffer, which is only
+    // readable from `CreateDevice`, so the creation hook has to be installed
+    // even though the engine patch itself already fixes the projection.
+    install();
+    refresh_o2_retail_aspect();
+    true
+}
+
+/// Apply the engine-native Hor+ fix for an Obscure 2 executable: the Steam
+/// build first (four sites), then the retail build (one projection operand).
+unsafe fn apply_obscure2_fix(base: usize) -> bool {
+    if apply_obscure2_steam(base) {
+        return true;
+    }
+    // Only fall through to the retail profile when no Steam signature matched;
+    // a matched build that failed to patch keeps its error status.
+    if ENGINE_STATUS.load(Ordering::Relaxed) != ENGINE_STATUS_SIGNATURE {
+        return false;
+    }
+    apply_obscure2_retail(base)
 }
 
 /// Outcome of one build-specific engine-fix attempt.
@@ -1119,6 +1309,12 @@ unsafe fn apply_obscure1_retail(base: usize) -> FixOutcome {
 /// retried on the next `DirectInput8Create`.
 pub unsafe fn apply_engine_fix(game: super::Game) -> bool {
     if ENGINE_APPLIED.load(Ordering::Acquire) {
+        // The retail Obscure 2 profile is complete without the Direct3D hook,
+        // but the hook is what reports the back-buffer size; keep retrying
+        // until it is installed.
+        if ENGINE_KIND.load(Ordering::Relaxed) == ENGINE_KIND_O2_RETAIL {
+            install();
+        }
         return true;
     }
     let base = GetModuleHandleW(std::ptr::null()) as usize;
@@ -1184,6 +1380,9 @@ pub fn report_engine() {
             ENGINE_KIND_O2_STEAM => {
                 "Steam (Obscure 2); VFOV 4:3, wide HFOV/culling, HUD scale; original implementation"
             }
+            ENGINE_KIND_O2_RETAIL => {
+                "retail (Obscure 2); Hor+ projection, square pixels; original implementation"
+            }
             ENGINE_KIND_O1_STEAM => {
                 "Steam (Obscure 1); VFOV 4:3, wide HFOV/culling, FMV 4:3; original implementation"
             }
@@ -1205,7 +1404,7 @@ pub fn report_engine() {
             _ => "unknown build",
         };
         ctx.log_line(format!(
-            "widescreen: engine patch not applied ({reason}); trying the Direct3D9 hook (Direct3D 8 builds need the d3d8to9 wrapper)"
+            "widescreen: engine patch not applied ({reason}); trying the Direct3D projection hook"
         ));
     }
 }
@@ -1213,8 +1412,7 @@ pub fn report_engine() {
 /// Locate the `Direct3DCreate9` IAT slot: the main executable of a native
 /// Direct3D 9 build, or the d3d8to9 wrapper (`d3d8.dll`) on a Direct3D 8
 /// build. The wrapper imports d3d9.dll by name, so patching its slot makes
-/// the generic projection hook work on the retail Russian release and the
-/// demo without an engine-native patch set.
+/// the generic projection hook work on a Direct3D 8 build with the wrapper.
 unsafe fn find_create9_slot() -> Option<*mut usize> {
     let main = GetModuleHandleW(std::ptr::null()) as usize;
     if let Some(slot) = super::find_iat_slot(main, "d3d9.dll", &["Direct3DCreate9"]) {
@@ -1229,35 +1427,117 @@ unsafe fn find_create9_slot() -> Option<*mut usize> {
     None
 }
 
-/// Install the `Direct3DCreate9` IAT hook. Safe to call repeatedly: returns
-/// `false` while d3d9 (or the IAT) is not ready, and never panics.
+/// Install the projection hook: the `Direct3DCreate9` IAT slot when the game
+/// is a Direct3D 9 build, otherwise the `d3d8.dll!Direct3DCreate8` entry point
+/// patched in place. Safe to call repeatedly: returns `false` while the
+/// runtime is not ready, and never panics.
 pub unsafe fn install() -> bool {
     if INSTALLED.load(Ordering::Acquire) {
         return true;
     }
-    let Some(slot) = find_create9_slot() else {
-        FAILED.store(true, Ordering::Relaxed);
+    if let Some((slot, real, hook, storage)) = find_hook_slot() {
+        if real == 0 {
+            FAILED.store(true, Ordering::Relaxed);
+            return false;
+        }
+
+        let page = (slot as usize) & !0xFFF;
+        let mut old = 0u32;
+        if VirtualProtect(page as *mut c_void, 0x1000, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            FAILED.store(true, Ordering::Relaxed);
+            return false;
+        }
+        storage.store(real, Ordering::SeqCst);
+        *slot = hook;
+        VirtualProtect(page as *mut c_void, 0x1000, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), slot as *const c_void, 4);
+
+        INSTALLED.store(true, Ordering::Release);
+        return true;
+    }
+    if install_d3d8_inline() {
+        INSTALLED.store(true, Ordering::Release);
+        return true;
+    }
+    FAILED.store(true, Ordering::Relaxed);
+    false
+}
+
+/// Patch `d3d8.dll!Direct3DCreate8` in place. A packer such as StarForce can
+/// rebuild the import table at runtime, so an IAT patch may never be called;
+/// the function prologue is shared by every caller. The first five bytes are
+/// `mov edi,edi; push ebp; mov ebp,esp` on every DirectX 8 runtime, which is
+/// exactly one whole instruction sequence that can be copied into a
+/// trampoline.
+unsafe fn install_d3d8_inline() -> bool {
+    let d3d8 = GetModuleHandleW(super::wide("d3d8.dll").as_ptr()) as HModule;
+    if d3d8.is_null() {
+        return false;
+    }
+    let real = GetProcAddress(d3d8, b"Direct3DCreate8\0".as_ptr()) as usize;
+    if real == 0 {
+        return false;
+    }
+
+    let original: [u8; 5] = [0x8B, 0xFF, 0x55, 0x8B, 0xEC];
+    let patched = *(real as *const u8) == 0xE9
+        && jump_target(real) == Some(create8 as *const () as usize);
+    if !patched && !bytes_equal(real, &original) {
+        return false;
+    }
+
+    D3D8_ACTIVE.store(true, Ordering::Relaxed);
+    if patched {
+        return true;
+    }
+
+    let Some(trampoline) = allocate_cave(0x100, &[(real, 0)]) else {
         return false;
     };
-    let real = *slot;
-    if real == 0 {
-        FAILED.store(true, Ordering::Relaxed);
+    std::ptr::copy_nonoverlapping(original.as_ptr(), trampoline as *mut u8, 5);
+    let mut back = [0u8; 5];
+    back[0] = 0xE9;
+    let rel = real as i64 + 5 - (trampoline as i64 + 5 + 5);
+    if rel < i32::MIN as i64 || rel > i32::MAX as i64 {
+        VirtualFree(trampoline as *mut c_void, 0, MEM_RELEASE);
         return false;
     }
-
-    let page = (slot as usize) & !0xFFF;
-    let mut old = 0u32;
-    if VirtualProtect(page as *mut c_void, 0x1000, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
-        FAILED.store(true, Ordering::Relaxed);
+    back[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+    if !write_code(trampoline + 5, &back) {
+        VirtualFree(trampoline as *mut c_void, 0, MEM_RELEASE);
         return false;
     }
-    REAL_CREATE9.store(real, Ordering::SeqCst);
-    *slot = create9 as *const () as usize;
-    VirtualProtect(page as *mut c_void, 0x1000, old, &mut old);
-    FlushInstructionCache(GetCurrentProcess(), slot as *const c_void, 4);
+    FlushInstructionCache(GetCurrentProcess(), trampoline as *const c_void, 10);
 
-    INSTALLED.store(true, Ordering::Release);
+    let mut patch = [0u8; 5];
+    patch[0] = 0xE9;
+    let rel = create8 as *const () as i64 - (real as i64 + 5);
+    if rel < i32::MIN as i64 || rel > i32::MAX as i64 {
+        VirtualFree(trampoline as *mut c_void, 0, MEM_RELEASE);
+        return false;
+    }
+    patch[1..5].copy_from_slice(&(rel as i32).to_le_bytes());
+    if !write_code(real, &patch) {
+        VirtualFree(trampoline as *mut c_void, 0, MEM_RELEASE);
+        return false;
+    }
+    REAL_CREATE8.store(trampoline, Ordering::SeqCst);
     true
+}
+
+/// Locate the `Direct3DCreate9` IAT slot. Direct3D 8 builds are handled by
+/// [`install_d3d8_inline`] instead, so the packed executables whose import
+/// name table is stripped still get the hook.
+unsafe fn find_hook_slot() -> Option<(*mut usize, usize, usize, &'static AtomicUsize)> {
+    if let Some(slot) = find_create9_slot() {
+        return Some((
+            slot,
+            *slot,
+            create9 as *const () as usize,
+            &REAL_CREATE9,
+        ));
+    }
+    None
 }
 
 /// Write the module status to the loader log once (called from `ensure_init`).
@@ -1277,20 +1557,25 @@ pub fn report() {
         if INSTALL_LOGGED.swap(true, Ordering::SeqCst) {
             return;
         }
+        let api = if D3D8_ACTIVE.load(Ordering::Relaxed) {
+            "Direct3DCreate8"
+        } else {
+            "Direct3DCreate9"
+        };
         let n = ADJUSTED.load(Ordering::Relaxed);
         if n > 0 {
             let aspect = LAST_ASPECT.load(Ordering::Relaxed) as f32 / 1000.0;
             ctx.log_line(format!(
-                "widescreen: installed (Direct3DCreate9) - {n} projection(s), aspect {aspect:.3}"
+                "widescreen: installed ({api}) - {n} projection(s), aspect {aspect:.3}"
             ));
         } else {
-            ctx.log_line(
-                "widescreen: installed (Direct3DCreate9), waiting for the device".to_string(),
-            );
+            ctx.log_line(format!(
+                "widescreen: installed ({api}), waiting for the device"
+            ));
         }
     } else if FAILED.load(Ordering::Relaxed) && !FAIL_LOGGED.swap(true, Ordering::SeqCst) {
         ctx.log_line(
-            "widescreen: NOT installed (Direct3DCreate9 not found in the IAT; Direct3D 8 builds need the d3d8to9 wrapper)"
+            "widescreen: NOT installed (no Direct3DCreate8/9 in the import table)"
                 .to_string(),
         );
     }
@@ -1309,25 +1594,63 @@ unsafe extern "system" fn create9(sdk_version: u32) -> *mut c_void {
     d3d
 }
 
-/// Replace `IDirect3D9::CreateDevice` in the (shared) object vtable.
-unsafe fn hook_create_device(d3d: *mut c_void) {
-    let vtable = *(d3d as *const usize);
-    if vtable == 0 {
-        return;
+unsafe extern "system" fn create8(sdk_version: u32) -> *mut c_void {
+    let real = REAL_CREATE8.load(Ordering::Relaxed);
+    if real == 0 {
+        return std::ptr::null_mut();
     }
-    let slot = (vtable + IDX_CREATE_DEVICE * std::mem::size_of::<usize>()) as *mut usize;
-    if *slot == create_device as *const () as usize {
-        return;
+    if !CREATE8_LOGGED.swap(true, Ordering::SeqCst) {
+        log_line("widescreen: Direct3DCreate8 intercepted".to_string());
+    }
+    let f: FnDirect3DCreate9 = std::mem::transmute(real);
+    let d3d = f(sdk_version);
+    if !d3d.is_null() {
+        let vtable = *(d3d as *const usize);
+        replace_slot(
+            vtable,
+            IDX_CREATE_DEVICE8,
+            create_device8 as *const () as usize,
+            &REAL_CREATE_DEVICE8,
+        );
+    }
+    d3d
+}
+
+/// Replace one COM vtable slot, keeping the original pointer in `real`.
+/// Returns `false` when the slot already holds `replacement`.
+unsafe fn replace_slot(
+    vtable: usize,
+    index: usize,
+    replacement: usize,
+    real: &AtomicUsize,
+) -> bool {
+    if vtable == 0 {
+        return false;
+    }
+    let slot = (vtable + index * std::mem::size_of::<usize>()) as *mut usize;
+    if *slot == replacement {
+        return false;
     }
     let page = (slot as usize) & !0xFFF;
     let mut old = 0u32;
     if VirtualProtect(page as *mut c_void, 0x1000, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
-        return;
+        return false;
     }
-    REAL_CREATE_DEVICE.store(*slot, Ordering::SeqCst);
-    *slot = create_device as *const () as usize;
+    real.store(*slot, Ordering::SeqCst);
+    *slot = replacement;
     VirtualProtect(page as *mut c_void, 0x1000, old, &mut old);
     FlushInstructionCache(GetCurrentProcess(), slot as *const c_void, 4);
+    true
+}
+
+/// Replace `IDirect3D9::CreateDevice` in the (shared) object vtable.
+unsafe fn hook_create_device(d3d: *mut c_void) {
+    replace_slot(
+        *(d3d as *const usize),
+        IDX_CREATE_DEVICE,
+        create_device as *const () as usize,
+        &REAL_CREATE_DEVICE,
+    );
 }
 
 unsafe extern "system" fn create_device(
@@ -1360,6 +1683,7 @@ unsafe extern "system" fn create_device(
                 FOCUS_WINDOW.store(focus_window as usize, Ordering::Relaxed);
             }
             remember_back_buffer(present);
+            refresh_o2_retail_aspect();
             hook_set_transform(device);
             hook_viewport(device);
         }
@@ -1367,21 +1691,62 @@ unsafe extern "system" fn create_device(
     hr
 }
 
+unsafe extern "system" fn create_device8(
+    d3d: *mut c_void,
+    adapter: u32,
+    device_type: u32,
+    focus_window: *mut c_void,
+    behavior: u32,
+    present: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    let real = REAL_CREATE_DEVICE8.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516; // D3DERR_INVALIDCALL
+    }
+    let f: FnCreateDevice = std::mem::transmute(real);
+    let hr = f(
+        d3d,
+        adapter,
+        device_type,
+        focus_window,
+        behavior,
+        present,
+        out,
+    );
+    if hr >= 0 && !out.is_null() {
+        let device = *out;
+        if !device.is_null() {
+            if !focus_window.is_null() {
+                FOCUS_WINDOW.store(focus_window as usize, Ordering::Relaxed);
+            }
+            remember_back_buffer(present);
+            refresh_o2_retail_aspect();
+            let vtable = *(device as *const usize);
+            replace_slot(
+                vtable,
+                IDX_SET_TRANSFORM8,
+                set_transform8 as *const () as usize,
+                &REAL_SET_TRANSFORM8,
+            );
+            replace_slot(
+                vtable,
+                IDX_SET_VIEWPORT8,
+                set_viewport8 as *const () as usize,
+                &REAL_SET_VIEWPORT8,
+            );
+        }
+    }
+    hr
+}
+
 unsafe fn hook_viewport(device: *mut c_void) {
-    let vtable = *(device as *const usize);
-    if vtable == 0 {
-        return;
-    }
-    let slot = (vtable + IDX_SET_VIEWPORT * std::mem::size_of::<usize>()) as *mut usize;
-    let page = (slot as usize) & !0xFFF;
-    let mut old = 0u32;
-    if VirtualProtect(page as *mut c_void, 0x1000, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
-        return;
-    }
-    REAL_SET_VIEWPORT.store(*slot, Ordering::SeqCst);
-    *slot = set_viewport as *const () as usize;
-    VirtualProtect(page as *mut c_void, 0x1000, old, &mut old);
-    FlushInstructionCache(GetCurrentProcess(), slot as *const c_void, 4);
+    replace_slot(
+        *(device as *const usize),
+        IDX_SET_VIEWPORT,
+        set_viewport as *const () as usize,
+        &REAL_SET_VIEWPORT,
+    );
 }
 
 unsafe extern "system" fn set_viewport(device: *mut c_void, vp: *const D3DViewport) -> i32 {
@@ -1418,7 +1783,7 @@ unsafe extern "system" fn set_viewport(device: *mut c_void, vp: *const D3DViewpo
             let vp_aspect = viewport.width as f32 / viewport.height as f32;
             let bb_aspect = bw as f32 / bh as f32;
             // Only the 3D scene: an orthographic projection means 2D/HUD.
-            if centered && vp_aspect < bb_aspect - 0.01 && read_projection(device, true).is_some() {
+            if centered && vp_aspect < bb_aspect - 0.01 && read_projection(device, IDX_GET_TRANSFORM, true).is_some() {
                 viewport.x = 0;
                 viewport.width = bw;
                 expanded = true;
@@ -1440,19 +1805,86 @@ unsafe extern "system" fn set_viewport(device: *mut c_void, vp: *const D3DViewpo
                 packed & 0xFFFF
             ));
         }
-        reapply_projection(device);
+        reapply_projection(device, IDX_GET_TRANSFORM, IDX_GET_VIEWPORT, &REAL_SET_TRANSFORM);
+    }
+    hr
+}
+
+unsafe extern "system" fn set_viewport8(device: *mut c_void, vp: *const D3DViewport) -> i32 {
+    let real = REAL_SET_VIEWPORT8.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516;
+    }
+    let f: FnSetViewport = std::mem::transmute(real);
+    if vp.is_null() {
+        return f(device, vp);
+    }
+
+    let mut viewport = *vp;
+    let mut expanded = false;
+    if super::WIDESCREEN_ENABLED.load(Ordering::Relaxed)
+        && !ENGINE_APPLIED.load(Ordering::Relaxed)
+    {
+        let packed = BACK_BUFFER.load(Ordering::Relaxed);
+        let bw = packed >> 16;
+        let bh = packed & 0xFFFF;
+        if bw > 0
+            && bh > 0
+            && viewport.height == bh
+            && viewport.width < bw
+            && viewport.y == 0
+            && viewport.width > 0
+        {
+            let centered = (viewport.x as i64 * 2 + viewport.width as i64 - bw as i64).abs() <= 2;
+            let vp_aspect = viewport.width as f32 / viewport.height as f32;
+            let bb_aspect = bw as f32 / bh as f32;
+            if centered
+                && vp_aspect < bb_aspect - 0.01
+                && read_projection(device, IDX_GET_TRANSFORM8, true).is_some()
+            {
+                viewport.x = 0;
+                viewport.width = bw;
+                expanded = true;
+            }
+        }
+    }
+
+    let hr = f(device, &viewport);
+    if expanded && hr >= 0 {
+        if !EXPAND_LOGGED.swap(true, Ordering::SeqCst) {
+            let packed = BACK_BUFFER.load(Ordering::Relaxed);
+            log_line(format!(
+                "widescreen: viewport {}x{} -> {}x{} (back buffer {}x{})",
+                vp.as_ref().map(|v| v.width).unwrap_or(0),
+                vp.as_ref().map(|v| v.height).unwrap_or(0),
+                viewport.width,
+                viewport.height,
+                packed >> 16,
+                packed & 0xFFFF
+            ));
+        }
+        reapply_projection(
+            device,
+            IDX_GET_TRANSFORM8,
+            IDX_GET_VIEWPORT8,
+            &REAL_SET_TRANSFORM8,
+        );
     }
     hr
 }
 
 /// Read `D3DTS_PROJECTION`. With `perspective_only`, returns `None` for
 /// orthographic projections (HUD/2D).
-unsafe fn read_projection(device: *mut c_void, perspective_only: bool) -> Option<D3DMatrix> {
+unsafe fn read_projection(
+    device: *mut c_void,
+    get_transform_index: usize,
+    perspective_only: bool,
+) -> Option<D3DMatrix> {
     let vtable = *(device as *const usize);
     if vtable == 0 {
         return None;
     }
-    let raw = *((vtable + IDX_GET_TRANSFORM * std::mem::size_of::<usize>()) as *const usize);
+    let raw = *((vtable + get_transform_index * std::mem::size_of::<usize>()) as *const usize);
     if raw == 0 {
         return None;
     }
@@ -1470,14 +1902,19 @@ unsafe fn read_projection(device: *mut c_void, perspective_only: bool) -> Option
 /// Re-read the current projection and apply the Hor+ width for the viewport
 /// that was just set. Used when the engine installs its state through a state
 /// block (`Apply`) instead of calling `SetTransform` directly.
-unsafe fn reapply_projection(device: *mut c_void) {
-    let Some(mut matrix) = read_projection(device, false) else {
+unsafe fn reapply_projection(
+    device: *mut c_void,
+    get_transform_index: usize,
+    get_viewport_index: usize,
+    real_set: &AtomicUsize,
+) {
+    let Some(mut matrix) = read_projection(device, get_transform_index, false) else {
         return;
     };
-    if !adjust_projection(&mut matrix, device) {
+    if !adjust_projection(&mut matrix, device, get_viewport_index) {
         return;
     }
-    let real = REAL_SET_TRANSFORM.load(Ordering::Relaxed);
+    let real = real_set.load(Ordering::Relaxed);
     if real != 0 {
         let set: FnSetTransform = std::mem::transmute(real);
         set(device, D3DTS_PROJECTION, &matrix);
@@ -1494,6 +1931,8 @@ fn log_line(text: String) {
     }
 }
 
+/// Remember the back-buffer size reported by the device, used to derive the
+/// real aspect ratio.
 unsafe fn remember_back_buffer(present: *mut c_void) {
     if present.is_null() {
         return;
@@ -1508,23 +1947,12 @@ unsafe fn remember_back_buffer(present: *mut c_void) {
 
 /// Replace `IDirect3DDevice9::SetTransform` in the device vtable.
 unsafe fn hook_set_transform(device: *mut c_void) {
-    let vtable = *(device as *const usize);
-    if vtable == 0 {
-        return;
-    }
-    let slot = (vtable + IDX_SET_TRANSFORM * std::mem::size_of::<usize>()) as *mut usize;
-    if *slot == set_transform as *const () as usize {
-        return;
-    }
-    let page = (slot as usize) & !0xFFF;
-    let mut old = 0u32;
-    if VirtualProtect(page as *mut c_void, 0x1000, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
-        return;
-    }
-    REAL_SET_TRANSFORM.store(*slot, Ordering::SeqCst);
-    *slot = set_transform as *const () as usize;
-    VirtualProtect(page as *mut c_void, 0x1000, old, &mut old);
-    FlushInstructionCache(GetCurrentProcess(), slot as *const c_void, 4);
+    replace_slot(
+        *(device as *const usize),
+        IDX_SET_TRANSFORM,
+        set_transform as *const () as usize,
+        &REAL_SET_TRANSFORM,
+    );
 }
 
 unsafe extern "system" fn set_transform(
@@ -1539,7 +1967,26 @@ unsafe extern "system" fn set_transform(
     let f: FnSetTransform = std::mem::transmute(real);
     if state == D3DTS_PROJECTION && !matrix.is_null() {
         let mut copy = *matrix;
-        if adjust_projection(&mut copy, device) {
+        if adjust_projection(&mut copy, device, IDX_GET_VIEWPORT) {
+            return f(device, state, &copy);
+        }
+    }
+    f(device, state, matrix)
+}
+
+unsafe extern "system" fn set_transform8(
+    device: *mut c_void,
+    state: u32,
+    matrix: *const D3DMatrix,
+) -> i32 {
+    let real = REAL_SET_TRANSFORM8.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516; // D3DERR_INVALIDCALL
+    }
+    let f: FnSetTransform = std::mem::transmute(real);
+    if state == D3DTS_PROJECTION && !matrix.is_null() {
+        let mut copy = *matrix;
+        if adjust_projection(&mut copy, device, IDX_GET_VIEWPORT8) {
             return f(device, state, &copy);
         }
     }
@@ -1548,7 +1995,11 @@ unsafe extern "system" fn set_transform(
 
 /// Rewrite the horizontal scale of a perspective projection (Hor+).
 /// Returns `true` when `matrix` should be used instead of the original.
-unsafe fn adjust_projection(matrix: &mut D3DMatrix, device: *mut c_void) -> bool {
+unsafe fn adjust_projection(
+    matrix: &mut D3DMatrix,
+    device: *mut c_void,
+    get_viewport_index: usize,
+) -> bool {
     // The engine-native patch already builds a real Hor+ projection.
     if ENGINE_APPLIED.load(Ordering::Relaxed) {
         return false;
@@ -1568,7 +2019,7 @@ unsafe fn adjust_projection(matrix: &mut D3DMatrix, device: *mut c_void) -> bool
         return false;
     }
 
-    let aspect = current_aspect(device);
+    let aspect = current_aspect(device, get_viewport_index);
     if !aspect.is_finite() || !(0.2..=5.0).contains(&aspect) {
         return false;
     }
@@ -1592,13 +2043,13 @@ unsafe fn adjust_projection(matrix: &mut D3DMatrix, device: *mut c_void) -> bool
 }
 
 /// Current viewport aspect: viewport first, then back-buffer, then window.
-unsafe fn current_aspect(device: *mut c_void) -> f32 {
+unsafe fn current_aspect(device: *mut c_void, get_viewport_index: usize) -> f32 {
     let mut width = 0u32;
     let mut height = 0u32;
 
     let vtable = *(device as *const usize);
     if vtable != 0 {
-        let p = *((vtable + IDX_GET_VIEWPORT * std::mem::size_of::<usize>()) as *const usize);
+        let p = *((vtable + get_viewport_index * std::mem::size_of::<usize>()) as *const usize);
         if p != 0 {
             let get_viewport: FnGetViewport = std::mem::transmute(p);
             let mut viewport = D3DViewport {

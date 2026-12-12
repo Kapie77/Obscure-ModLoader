@@ -30,7 +30,7 @@
     .\tools\make_release.ps1 -Version 1.4.1 -OutDir C:\Users\User\Downloads
 #>
 param(
-    [string]$Version = "1.6.0",
+    [string]$Version = "1.7.0",
     [string]$OutDir = (Split-Path -Parent $PSScriptRoot)
 )
 

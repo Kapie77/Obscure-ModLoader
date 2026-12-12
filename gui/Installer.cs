@@ -20,7 +20,7 @@ namespace ObscureModLoader
 {
     internal static class Program
     {
-        public const string Version = "v1.6.0";
+        public const string Version = "v1.7.0";
 
         [STAThread]
         private static int Main(string[] args)
@@ -516,10 +516,9 @@ namespace ObscureModLoader
 
         /// <summary>
         /// True when the executable imports Direct3D 9 (the Steam builds).
-        /// Obscure 1 is supported through an engine-native patch on both
-        /// Direct3D 9 and Direct3D 8, so it does not need this check. The
-        /// R.G. Mechanics retail build of Obscure 2 imports d3d8.dll and has
-        /// no widescreen support.
+        /// Obscure 1 and Obscure 2 are supported on both Direct3D 9 and
+        /// Direct3D 8 through engine-native patches, so the widescreen option
+        /// no longer depends on this check.
         /// </summary>
         public static bool UsesD3D9(string exe)
         {
@@ -781,15 +780,15 @@ namespace ObscureModLoader
                 log.AppendLine("Config: " + ini);
             }
 
-            // Obscure 1 is supported on the Steam (Direct3D 9) and the
-            // R.G. Mechanics retail (Direct3D 8) builds through the
-            // engine-native patch. Native Direct3D 8 builds without a patch
-            // profile (Russian retail, US demo) use the same option through
-            // the d3d8to9 wrapper below. Other games need the Direct3D 9 hook.
-            // Without an explicit value (command line) keep the ini setting.
+            // Obscure 1 and Obscure 2 are supported on both the Steam
+            // (Direct3D 9) and retail (Direct3D 8) builds: every known PC
+            // build has an engine patch profile, and the Direct3D 8 builds
+            // also get the inline Direct3DCreate8 hook. Final Exam has no
+            // widescreen profile. Without an explicit value (command line)
+            // keep the ini setting.
             bool wide = widescreen ?? GetWidescreen(game);
             bool isObscure1 = FindFile(game, "Obscure.exe") != null;
-            bool wideCapable = !isFinalExam && (isObscure1 || UsesD3D9(GameExe(game)));
+            bool wideCapable = !isFinalExam;
             if (!wideCapable)
             {
                 wide = false;
@@ -941,7 +940,11 @@ namespace ObscureModLoader
         private readonly CheckBox chkRemove;
         private readonly CheckBox chkWide;
         private readonly CheckBox chkWrap;
+        private readonly Button btnWrapToggle;
+        private readonly Label lblWrapInfo;
         private readonly ToolTip tips;
+        private Panel logPanel;
+        private bool wrapExpanded;
 
         private readonly Rectangle closeZone;
         private readonly Rectangle linkZone;
@@ -1043,16 +1046,69 @@ namespace ObscureModLoader
 
             chkWide = new CheckBox();
             chkWide.Text = "Widescreen fix (16:9)";
-            chkWide.SetBounds(S(470), S(392), S(200), S(22));
+            chkWide.SetBounds(S(470), S(392), S(186), S(22));
             chkWide.FlatStyle = FlatStyle.Flat;
             chkWide.BackColor = colBg;
             chkWide.ForeColor = colMuted;
             chkWide.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
             chkWide.Cursor = Cursors.Hand;
 
+            btnWrapToggle = new Button();
+            btnWrapToggle.FlatStyle = FlatStyle.Flat;
+            btnWrapToggle.FlatAppearance.BorderSize = 0;
+            btnWrapToggle.BackColor = colBg;
+            btnWrapToggle.SetBounds(S(656), S(389), S(26), S(26));
+            btnWrapToggle.Cursor = Cursors.Hand;
+            btnWrapToggle.TabStop = false;
+            btnWrapToggle.Text = "";
+            btnWrapToggle.Paint += delegate(object s, PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                float cx = btnWrapToggle.Width / 2f;
+                float cy = btnWrapToggle.Height / 2f;
+                float r = S(4.5);
+                PointF[] tri;
+                if (wrapExpanded)
+                {
+                    tri = new PointF[] {
+                        new PointF(cx - r, cy - r / 2f),
+                        new PointF(cx + r, cy - r / 2f),
+                        new PointF(cx, cy + r) };
+                }
+                else
+                {
+                    tri = new PointF[] {
+                        new PointF(cx - r / 2f, cy - r),
+                        new PointF(cx - r / 2f, cy + r),
+                        new PointF(cx + r, cy) };
+                }
+                using (SolidBrush b = new SolidBrush(colMuted))
+                    e.Graphics.FillPolygon(b, tri);
+            };
+            btnWrapToggle.Click += delegate(object s, EventArgs e)
+            {
+                SetWrapExpanded(!wrapExpanded);
+            };
+
+            lblWrapInfo = new Label();
+            lblWrapInfo.SetBounds(S(684), S(391), S(22), S(22));
+            lblWrapInfo.BackColor = colBg;
+            lblWrapInfo.Cursor = Cursors.Help;
+            lblWrapInfo.Paint += delegate(object s, PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                int w = lblWrapInfo.Width;
+                int h = lblWrapInfo.Height;
+                using (Pen p = new Pen(colDim, 1.2f))
+                    e.Graphics.DrawEllipse(p, 1f, 1f, w - 3f, h - 3f);
+                TextRenderer.DrawText(e.Graphics, "i", fontLabel,
+                    new Rectangle(0, 0, w, h), colDim,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            };
+
             chkWrap = new CheckBox();
             chkWrap.Text = "D3D8 -> D3D9 wrapper";
-            chkWrap.SetBounds(S(680), S(392), S(200), S(22));
+            chkWrap.SetBounds(S(470), S(414), S(240), S(22));
             chkWrap.FlatStyle = FlatStyle.Flat;
             chkWrap.BackColor = colBg;
             chkWrap.ForeColor = colMuted;
@@ -1060,11 +1116,16 @@ namespace ObscureModLoader
             chkWrap.Cursor = Cursors.Hand;
 
             tips = new ToolTip();
-            tips.SetToolTip(chkWrap,
-                "Adds d3d8to9 (crosire, BSD 2-Clause). Fixes the stutter of the " +
-                "Direct3D 8 retail build. Not needed for the Steam build.");
+            const string wrapTip =
+                "Optional d3d8to9 (crosire, BSD 2-Clause): converts the " +
+                "Direct3D 8 calls of this build to Direct3D 9 and fixes the " +
+                "stutter of the retail build. It is not part of the " +
+                "widescreen fix and the Steam build does not need it.";
+            tips.SetToolTip(btnWrapToggle, wrapTip);
+            tips.SetToolTip(lblWrapInfo, wrapTip);
+            tips.SetToolTip(chkWrap, wrapTip);
 
-            Panel logPanel = new Panel();
+            logPanel = new Panel();
             logPanel.SetBounds(logPanelRect.X, logPanelRect.Y, logPanelRect.Width, logPanelRect.Height);
             logPanel.BackColor = colLogBg;
             logPanel.Paint += delegate(object s, PaintEventArgs e)
@@ -1085,7 +1146,8 @@ namespace ObscureModLoader
             txtLog.SetBounds(S(9), S(7), S(766), S(84));
             logPanel.Controls.Add(txtLog);
 
-            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, chkWide, chkWrap, logPanel });
+            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, chkWide, btnWrapToggle, lblWrapInfo, chkWrap, logPanel });
+            SetWrapExpanded(false);
 
             // Vista+ hint shown inside the empty path field (ignored on XP).
             Program.SendMessage(txtPath.Handle, 0x1501, (IntPtr)1,
@@ -1416,9 +1478,7 @@ namespace ObscureModLoader
             chkRemove.Enabled = hasExe;
 
             string kind = GameKindOf(path);
-            bool wideAvailable = hasExe && (kind == "obscure1"
-                || (kind != null && kind != "finalexam"
-                    && Installer.UsesD3D9(Installer.GameExe(path))));
+            bool wideAvailable = hasExe && kind != null && kind != "finalexam";
             chkWide.Enabled = wideAvailable;
             if (wideAvailable)
             {
@@ -1434,15 +1494,19 @@ namespace ObscureModLoader
             // Obscure 1; the Steam build already imports D3D9.
             bool wrapAvailable = hasExe && kind == "obscure1"
                 && Installer.UsesD3D8(Installer.GameExe(path));
+            btnWrapToggle.Visible = wrapAvailable;
+            lblWrapInfo.Visible = wrapAvailable;
             chkWrap.Enabled = wrapAvailable;
             if (wrapAvailable)
             {
                 bool have = Installer.IsWrapperInstalled(path);
                 if (chkWrap.Checked != have) chkWrap.Checked = have;
+                if (have) SetWrapExpanded(true);
             }
             else
             {
                 chkWrap.Checked = false;
+                SetWrapExpanded(false);
             }
 
             UpdateBackground(kind);
@@ -1468,9 +1532,28 @@ namespace ObscureModLoader
             txtLog.SelectionLength = 0;
         }
 
+        /// <summary>
+        /// Collapse or reveal the optional Direct3D 8 wrapper below the
+        /// widescreen option. The wrapper row takes the space of the top of
+        /// the log panel, which moves down (and gets shorter) while open.
+        /// </summary>
+        private void SetWrapExpanded(bool expanded)
+        {
+            wrapExpanded = expanded;
+            btnWrapToggle.Invalidate();
+            chkWrap.Visible = expanded;
+
+            int logY = expanded ? 440 : 414;
+            int logH = expanded ? 74 : 100;
+            logPanelRect = new Rectangle(S(58), S(logY), S(784), S(logH));
+            logPanel.SetBounds(logPanelRect.X, logPanelRect.Y,
+                logPanelRect.Width, logPanelRect.Height);
+            txtLog.SetBounds(S(9), S(7), S(766), S(logH - 16));
+        }
+
         private void SetBusy(bool busy)
         {
-            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove, chkWide, chkWrap })
+            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove, chkWide, chkWrap, btnWrapToggle })
                 c.Enabled = !busy;
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
             if (busy)
@@ -1620,6 +1703,9 @@ namespace ObscureModLoader
 
         private void SetupScreenshot(string file)
         {
+            // The documentation screenshot shows the expanded wrapper option.
+            if (chkWrap.Enabled) SetWrapExpanded(true);
+
             System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
             timer.Interval = 900;
             timer.Tick += delegate(object s, EventArgs e)
