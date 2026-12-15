@@ -31,6 +31,11 @@ works for all three games and picks the right profile from the executable name.
 | Final Exam - Steam (full game)                | ✅         |
 | Final Exam - Steam demo                       | ✅         |
 
+Every PC build above accepts the optional **widescreen fix (16:9)**, except
+Final Exam, which already renders Hor+ at 16:9 and needs nothing. The exact
+per-version status is in
+[Widescreen support by version](#widescreen-support-by-version).
+
 The **GOG, Steam and Russian retail (1C CD) releases of Obscure 1** use the same
 `Obscure.exe` profile and `HV PackFile` archives. Two builds exist (with and
 without the frame pointer), so the loader carries a signature and prologue for
@@ -44,8 +49,9 @@ The Direct3D 8 builds are reached without the d3d8to9 wrapper: when no engine
 profile matches (Russian retail 1C CD, US demo), the loader patches
 `Direct3DCreate8` inside `d3d8.dll` in memory and applies the generic Hor+
 projection hook. The US demo already renders a Hor+ 3D image at 16:9 on its own,
-so on that build the option leaves the 3D scene unchanged (see
-[Widescreen](#widescreen-169)).
+so on that build the option leaves the 3D scene unchanged. It still fixes the
+quick-item HUD, which the demo draws partly below the bottom of a 1920x1080
+frame (see [Widescreen](#widescreen-169)).
 
 The **GOG release of Obscure 1** ships the same `Obscure.exe` as the R.G.
 Mechanics retail build (byte-for-byte), so it needs no separate profile: game
@@ -325,7 +331,9 @@ The US demo (`Dreamcatcher\Obscure`) uses the same layout and profile:
 (`datapack.hvp`, `datacach.hvp`, `strmpack_pc.hvp`) are read the same way. It
 already renders its 3D scene Hor+ at 16:9; the widescreen option is still
 accepted and the loader installs the inline Direct3D 8 hook used by builds
-without an engine profile (see [Widescreen](#widescreen-169)).
+without an engine profile. With `widescreen = 1` it also moves the quick-item
+slots back inside the frame, so the HUD is no longer clipped at the bottom (see
+[Widescreen](#widescreen-169)).
 
 ### Final Exam
 
@@ -354,6 +362,12 @@ on the retry after the stub decrypts `.text`, and the file factory resolves to
 Final Exam (the Zoe engine) uses forward-slash paths internally, but a mod can
 use `\` or `/` — both are normalized. Use `tools/hvpfe.py` to see the exact
 paths and extract files.
+
+After the game is killed, crashes or is closed by the Task Manager, Final Exam
+shows its own dialog: *"The application was not correctly closed when last
+executed. The graphics options could be the cause..."*. It comes from the game
+(not the loader) and simply asks whether the video options should be reset —
+answering **No** keeps them, **Yes** restores the defaults.
 
 The internal path is exactly the file's path inside the `.hvp` — what
 `tools/hvp1.py` (Obscure 1), `tools/hvp.py` (Obscure 2) or `tools/hvpfe.py`
@@ -447,6 +461,18 @@ stay visible instead of appearing only when the player walks up to them. The
 HUD, world-item markers and darkness overlay keep their normal size and
 position.
 
+The one exception is the quick-item HUD. The engine anchors the two slots below
+the 4:3 reference frame, so their lower part falls outside a short 16:9 frame
+(at 1920x1080 the slots reach y = 1128). The loader detects those 2D draws
+(screen-space `XYZRHW` triangles, stride 28) whose bottom edge lies below the
+back buffer, copies only those vertices into a stack buffer, shifts them up by
+the overflow plus 1/90 of the frame height and submits them through
+`DrawPrimitiveUP`. The game's own vertex buffers are never modified, every other
+element keeps its exact pixel position, and the step is skipped at 4:3 or
+whenever a draw already fits. It is hooked into both the native Direct3D 8 path
+and the `d3d8to9` Direct3D 9 path and only runs while the widescreen option is
+on.
+
 The **Obscure 2 Steam build** gets the same behaviour with its own profile: the
 frame is unlocked, the vertical FOV is pinned to 4:3, the horizontal FOV and the
 culling frustum follow the real aspect, and the HUD is scaled from the viewport
@@ -484,8 +510,9 @@ Notes:
   retail (1C CD)** build of Obscure 1 gets widescreen, and the **US demo**
   already renders Hor+ by itself (the hook is installed, but the demo never
   sends a projection through it). The d3d8to9 wrapper is not required for the
-  widescreen fix. Final Exam has no profile and the checkbox is disabled
-  there;
+  widescreen fix. Final Exam already renders Hor+ at 16:9 (its world projection
+  is a fixed 9/16 ratio, exactly 16:9), so it needs no fix and the checkbox is
+  disabled there;
 - on Linux/Proton nothing extra is needed beyond the DLL override: both fixes use
   only the module base reported by `GetModuleHandleW` and a page from
   `VirtualAlloc`, so they do not rely on the executable loading at `0x400000`
@@ -507,6 +534,24 @@ Notes:
   exactly as before and the log shows `widescreen: engine patch not applied ...`
   and/or `widescreen: NOT installed ...`;
 - command-line installs accept `--widescreen` and `--no-widescreen`.
+
+### Widescreen support by version
+
+| Game / release                            | Widescreen (16:9)                    |
+|-------------------------------------------|--------------------------------------|
+| Obscure 1 - Steam                         | ✅ engine patch + HUD fix            |
+| Obscure 1 - retail / GOG (R.G. Mechanics) | ✅ engine patch + HUD fix            |
+| Obscure 1 - Russian retail (1C CD)        | ✅ generic Direct3D 8 hook + HUD fix |
+| Obscure 1 - US demo (Dreamcatcher)        | ✅ Hor+ natively + HUD fix           |
+| Obscure 1 - Chinese retail (SafeDisc)     | ✅ Windows XP only                   |
+| Obscure 2 - Steam                         | ✅ engine patch                      |
+| Obscure 2 - retail (R.G. Mechanics)       | ✅ engine patch                      |
+| Final Exam - Steam (full game and demo)   | ✅ native 16:9, nothing to enable    |
+| PS2, PSP and Wii versions                 | ❌ not supported                     |
+
+The console versions are not reached by the loader: there is no `dinput8.dll`
+injection on those platforms, so the widescreen fix (and the D3D wrapper) only
+exist for the PC builds above.
 
 ### Stutter on the Direct3D 8 retail build
 
@@ -872,7 +917,8 @@ side bands can be dropped until the player walks them into the old view. That is
 why the engine patch above is preferred on Obscure 1 - it fixes the culling
 frustum as well. The hook remains the fallback for other Direct3D 9 builds and
 for native Direct3D 8 builds (Russian retail), where it gives a correct Hor+
-image but keeps this culling limitation. Final Exam is skipped.
+image but keeps this culling limitation. Final Exam is skipped: its world
+projection is already a fixed 16:9 Hor+ value, so there is nothing to correct.
 
 On Obscure 2 Steam the engine-level patch makes the world and menus fill the
 screen with a correct Hor+ image, and the HUD stays at its original 4:3 size.
@@ -1010,7 +1056,8 @@ another game does nothing.
   separate 16:9 videos that the patch does not touch. Other builds fall back to
   the projection/viewport hook (Direct3D 9 IAT or the native Direct3D 8
   `Direct3DCreate8` hook), with the hook's culling caveat. The US demo already
-  renders Hor+ and is unchanged (see the widescreen section).
+  renders Hor+; the only thing the option changes there is the quick-item HUD,
+  whose slots are moved back inside the frame (see the widescreen section).
 
 ---
 
@@ -1020,7 +1067,7 @@ another game does nothing.
 src/lib.rs          implementation (game profiles, mod scan + hooks + dinput8 proxy)
 src/hvt.rs          Final Exam .hvt: parse + mip 0 encode (BGRA/BGRX/DXT1/DXT5)
 src/texture.rs      .dic/.dip containers: parse, mip 0, PNG/TGA/BMP, LZO1X
-src/widescreen.rs   optional 16:9 Hor+ fix: engine patches (Obscure 1 and Obscure 2 runtime caves) + D3D9 hook fallback
+src/widescreen.rs   optional 16:9 Hor+ fix: engine patches (Obscure 1 and Obscure 2 runtime caves) + D3D9/D3D8 hook fallback + Obscure 1 HUD shift
 Cargo.toml
 ObscureModLoader.exe  Windows GUI installer (self-contained, no .cmd)
 gui/Installer.cs      GUI source (C# WinForms)

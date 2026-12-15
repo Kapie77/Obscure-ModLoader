@@ -265,6 +265,8 @@ static HOOK_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
 static HOOK_REPORTED: AtomicBool = AtomicBool::new(false);
 /// True when the host is Final Exam (no Bink: videos are `.ogv` files).
 static FINAL_EXAM: AtomicBool = AtomicBool::new(false);
+/// True when the host is Obscure 1 (retail/Steam/demo). Used by the HUD fix.
+static OBSCURE1: AtomicBool = AtomicBool::new(false);
 /// Resolved file-open address (preferred VA or signature match).
 static HOOK_TARGET: AtomicUsize = AtomicUsize::new(0);
 static CTX: OnceLock<Mutex<Ctx>> = OnceLock::new();
@@ -2460,6 +2462,7 @@ fn ensure_init() {
     };
     let ctx_mutex = CTX.get_or_init(|| Mutex::new(Ctx::init(game)));
     FINAL_EXAM.store(game.is_final_exam(), Ordering::Relaxed);
+    OBSCURE1.store(game == Game::Obscure1, Ordering::Relaxed);
 
     // Optional Hor+ widescreen fix. Obscure 1 and the Steam build of Obscure 2
     // are patched at the engine level (Steam/D3D9 and the retail R.G.

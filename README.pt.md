@@ -30,6 +30,11 @@ DLL serve para os três jogos e escolhe o perfil pelo nome do executável.
 | Final Exam — Steam (jogo completo)                      | ✅         |
 | Final Exam — demo da Steam                              | ✅         |
 
+Todas as builds de PC acima aceitam a **correção opcional de widescreen (16:9)**,
+exceto o Final Exam, que já renderiza Hor+ a 16:9 e não precisa de nada. O
+status exato de cada versão está em
+[Widescreen por versão](#widescreen-por-versão).
+
 As **versões GOG, Steam e de varejo russo (CD da 1C) do Obscure 1** usam o mesmo
 perfil `Obscure.exe` e os mesmos arquivos `HV PackFile`. Existem duas builds (com
 e sem frame pointer), então o loader tem assinatura e prólogo para cada uma e usa
@@ -58,8 +63,9 @@ As builds Direct3D 8 são alcançadas sem o wrapper d3d8to9: quando nenhum perfi
 do motor bate (varejo russo do CD da 1C, demo americana), o loader patcheia o
 `Direct3DCreate8` dentro do `d3d8.dll` na memória e aplica o hook genérico de
 projeção Hor+. A demo americana já renderiza a cena 3D em Hor+ a 16:9 por conta
-própria, então nela a opção não muda a cena 3D (veja
-[Widescreen](#widescreen-169)).
+própria, então nela a opção não muda a cena 3D. Mesmo assim ela corrige o HUD de
+itens, que a demo desenha em parte abaixo da borda inferior de um quadro
+1920x1080 (veja [Widescreen](#widescreen-169)).
 
 A **versão de varejo chinesa do Obscure 1** (SafeDisc) é suportada **só no
 Windows XP, por enquanto**, com a DLL compatível com XP descrita em
@@ -326,7 +332,9 @@ A demo americana (`Dreamcatcher\Obscure`) usa o mesmo layout e perfil: a pasta
 (`datapack.hvp`, `datacach.hvp`, `strmpack_pc.hvp`) são lidos do mesmo jeito. Ela
 já renderiza a cena 3D em Hor+ a 16:9; a opção de widescreen continua aceita e o
 loader instala o hook inline de Direct3D 8 usado pelas builds sem perfil do
-motor (veja [Widescreen](#widescreen-169)).
+motor. Com `widescreen = 1` ele também traz os dois slots de itens de volta para
+dentro do quadro, então o HUD deixa de ser cortado embaixo (veja
+[Widescreen](#widescreen-169)).
 
 ### Final Exam
 
@@ -355,6 +363,12 @@ a `.text`, e a fábrica de arquivos fica em `0x00C4F0D0` em vez de `0x00C505F0`.
 O Final Exam (motor Zoe) usa caminhos com barra normal internamente, mas o mod
 pode usar `\` ou `/` — os dois são normalizados. Use o `tools/hvpfe.py` para ver
 os caminhos exatos e extrair arquivos.
+
+Depois de o jogo ser morto, travar ou ser fechado pelo Gerenciador de Tarefas, o
+Final Exam mostra um diálogo próprio: *"The application was not correctly closed
+when last executed. The graphics options could be the cause..."*. Ele vem do
+jogo (não do loader) e só pergunta se as opções de vídeo devem ser
+redefinidas — responder **No** mantém tudo, **Yes** volta aos padrões.
 
 O caminho interno é exatamente o caminho do arquivo dentro do `.hvp` — é o que
 o `tools/hvp1.py` (Obscure 1), o `tools/hvp.py` (Obscure 2) ou o
@@ -449,6 +463,18 @@ ser descartados — cadeiras, mesas e portas permanecem visíveis em vez de
 aparecerem só quando o jogador se aproxima. O HUD, os marcadores de itens do
 cenário e a camada de escuridão mantêm o tamanho e a posição normais.
 
+A exceção é o HUD de itens rápidos. O motor ancora os dois slots abaixo do
+quadro de referência 4:3, então a parte de baixo deles fica fora de um quadro
+16:9 baixo (a 1920x1080 os slots chegam a y = 1128). O loader detecta esses
+desenhos 2D (triângulos `XYZRHW` em espaço de tela, stride 28) cuja borda
+inferior cai abaixo do back buffer, copia só esses vértices para um buffer na
+pilha, sobe-os pelo excedente mais 1/90 da altura do quadro e os envia por
+`DrawPrimitiveUP`. Os vertex buffers do jogo nunca são alterados, todo outro
+elemento mantém a posição exata em pixels, e o passo é ignorado em 4:3 ou
+quando o desenho já cabe. Ele é instalado tanto no caminho nativo Direct3D 8
+quanto no caminho Direct3D 9 do `d3d8to9` e só roda com a opção de widescreen
+ligada.
+
 A **build Steam do Obscure 2** recebe o mesmo comportamento com um perfil
 próprio: o quadro é liberado, o FOV vertical é travado em 4:3, o FOV horizontal e
 o frustum de culling seguem o aspecto real, e o HUD é escalado pela altura do
@@ -487,7 +513,8 @@ Observações:
   1C)** do Obscure 1 ganha widescreen, e a **demo americana** já renderiza Hor+
   sozinha (o hook é instalado, mas a demo nunca manda uma projeção por ele). O
   wrapper d3d8to9 não é necessário para a correção de widescreen. O Final Exam
-  não tem perfil e a caixa fica desabilitada;
+  já renderiza Hor+ a 16:9 (a projeção do mundo é uma razão fixa de 9/16,
+  exatamente 16:9), então não precisa de correção e a caixa fica desabilitada;
 - no Linux/Proton não é preciso nada além do override da DLL: as duas correções
   usam apenas a base do módulo informada por `GetModuleHandleW` e uma página de
   `VirtualAlloc`, então não dependem de o executável carregar em `0x400000` nem
@@ -495,7 +522,8 @@ Observações:
 - no Obscure 1 a cena 3D preenche a tela e o HUD 2D, os ícones de itens e os
   marcadores de itens do cenário mantêm o tamanho e a posição normais; fades de
   troca de sala e vídeos pré-renderizados ficam em 4:3. A demo americana já
-  renderiza Hor+ e não muda com a opção;
+  renderiza Hor+; com a opção, o único ganho ali é o HUD de itens, cujos slots
+  voltam para dentro do quadro;
 - no Obscure 2 Steam o mundo e os menus preenchem a tela e o HUD fica no tamanho
   4:3 original. As cutscenes são vídeos Bink 16:9 separados e o patch não mexe no
   player de vídeo: elas já preenchem a tela antes da correção, na própria
@@ -509,6 +537,24 @@ Observações:
   roda exatamente como antes e o log mostra `widescreen: engine patch not
   applied ...` e/ou `widescreen: NOT installed ...`;
 - instalações por linha de comando aceitam `--widescreen` e `--no-widescreen`.
+
+### Widescreen por versão
+
+| Jogo / versão                              | Widescreen (16:9)                     |
+|--------------------------------------------|---------------------------------------|
+| Obscure 1 — Steam                          | ✅ patch do motor + HUD               |
+| Obscure 1 — varejo / GOG (R.G. Mechanics)  | ✅ patch do motor + HUD               |
+| Obscure 1 — varejo russo (CD da 1C)        | ✅ hook genérico Direct3D 8 + HUD     |
+| Obscure 1 — demo americana (Dreamcatcher)  | ✅ Hor+ nativo + HUD                  |
+| Obscure 1 — varejo chinês (SafeDisc)       | ✅ só no Windows XP                   |
+| Obscure 2 — Steam                          | ✅ patch do motor                     |
+| Obscure 2 — varejo (R.G. Mechanics)        | ✅ patch do motor                     |
+| Final Exam — Steam (jogo completo e demo)  | ✅ 16:9 nativo, nada a ligar          |
+| Versões de PS2, PSP e Wii                  | ❌ não suportado                      |
+
+As versões de console não são alcançadas pelo loader: nessas plataformas não há
+injeção de `dinput8.dll`, então a correção de widescreen (e o wrapper D3D) só
+existem para as builds de PC acima.
 
 ### Engasgo na build de varejo Direct3D 8
 
@@ -881,7 +927,8 @@ acima é preferida no Obscure 1 — ela também acerta o frustum de culling. O h
 continua sendo o reserva para outras builds Direct3D 9 e para as builds
 Direct3D 8 nativas (varejo russo), onde
 dá uma imagem Hor+ correta mas mantém essa limitação de culling. O Final Exam é
-ignorado.
+ignorado: a projeção do mundo dele já é um valor Hor+ fixo de 16:9, então não há
+nada a corrigir.
 
 No Obscure 2 Steam a correção no nível do motor faz o mundo e os menus
 preencherem a tela com uma imagem Hor+ correta, e o HUD fica no tamanho 4:3
@@ -1023,7 +1070,8 @@ outro jogo não faz nada.
   cutscenes são vídeos 16:9 separados que o patch não altera. Outras builds
   caem no hook de projeção/viewport (IAT do Direct3D 9 ou o hook nativo de
   `Direct3DCreate8` no Direct3D 8), com a ressalva de culling do hook. A demo
-  americana já renderiza Hor+ e não muda (veja a seção de widescreen).
+  americana já renderiza Hor+ e o único efeito da opção é reposicionar o HUD de
+  itens, que de outra forma fica cortado embaixo (veja a seção de widescreen).
 
 ---
 
@@ -1033,7 +1081,7 @@ outro jogo não faz nada.
 src/lib.rs          implementação (perfis por jogo, varredura dos mods + hooks + proxy dinput8)
 src/hvt.rs          .hvt do Final Exam: parse + encode do mip 0 (BGRA/BGRX/DXT1/DXT5)
 src/texture.rs      containers .dic/.dip: parse, mip 0, PNG/TGA/BMP, LZO1X
-src/widescreen.rs   correção opcional 16:9 Hor+: patches nativos (caves em runtime no Obscure 1 e no Obscure 2) + hook D3D9 reserva
+src/widescreen.rs   correção opcional 16:9 Hor+: patches nativos (caves em runtime no Obscure 1 e no Obscure 2) + hook D3D9/D3D8 reserva + deslocamento do HUD do Obscure 1
 Cargo.toml
 ObscureModLoader.exe  instalador gráfico do Windows (não usa .cmd)
 gui/Installer.cs      código da interface (C# WinForms)

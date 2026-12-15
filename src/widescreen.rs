@@ -75,9 +75,10 @@ const IDX_SET_VIEWPORT: usize = 47;
 /// `IDirect3DDevice9` vtable index of `GetTransform`.
 const IDX_GET_TRANSFORM: usize = 45;
 
-// Direct3D 8 uses the same COM layout but with the original device interface,
-// so the indices are smaller. Used for the retail Russian release of Obscure 2
-// and for the Obscure 1 demo, whose code is packed and has no engine patch set.
+// Direct3D 8 uses an older device interface: the same COM rules, but the
+// indices are smaller (seven methods were added in Direct3D 9 before
+// `SetTransform`). Used for the Direct3D 8 retail builds and for the Obscure 1
+// demo, whose code is packed and has no engine patch set.
 /// `IDirect3D8` vtable index of `CreateDevice`.
 ///
 /// The Microsoft `d3d8.dll` thunk (10.0.19041) has one extra method between
@@ -88,13 +89,13 @@ const IDX_GET_TRANSFORM: usize = 45;
 /// the device (`OBSCURE2.exe` at `0x5CD2A4`).
 const IDX_CREATE_DEVICE8: usize = 15;
 /// `IDirect3DDevice8` vtable index of `SetTransform`.
-const IDX_SET_TRANSFORM8: usize = 38;
+const IDX_SET_TRANSFORM8: usize = 37;
 /// `IDirect3DDevice8` vtable index of `GetTransform`.
-const IDX_GET_TRANSFORM8: usize = 39;
+const IDX_GET_TRANSFORM8: usize = 38;
 /// `IDirect3DDevice8` vtable index of `SetViewport`.
-const IDX_SET_VIEWPORT8: usize = 41;
+const IDX_SET_VIEWPORT8: usize = 40;
 /// `IDirect3DDevice8` vtable index of `GetViewport`.
-const IDX_GET_VIEWPORT8: usize = 42;
+const IDX_GET_VIEWPORT8: usize = 41;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -1686,6 +1687,11 @@ unsafe extern "system" fn create_device(
             refresh_o2_retail_aspect();
             hook_set_transform(device);
             hook_viewport(device);
+            if crate::OBSCURE1.load(Ordering::Relaxed)
+                && super::WIDESCREEN_ENABLED.load(Ordering::Relaxed)
+            {
+                hook_hud9(device);
+            }
         }
     }
     hr
@@ -1735,9 +1741,331 @@ unsafe extern "system" fn create_device8(
                 set_viewport8 as *const () as usize,
                 &REAL_SET_VIEWPORT8,
             );
+            // Obscure 1: the HUD item panels are laid out below the bottom edge
+            // of the frame (about 4.4% of the height), so the lower part of the
+            // two corner slots is clipped at 16:9. See `hud_shift_draw`.
+            if crate::OBSCURE1.load(Ordering::Relaxed)
+                && super::WIDESCREEN_ENABLED.load(Ordering::Relaxed)
+            {
+                hook_hud8(device);
+            }
         }
     }
     hr
+}
+
+/// `IDirect3DDevice8::SetStreamSource` vtable index.
+const IDX_SET_STREAM_SOURCE8: usize = 83;
+/// `IDirect3DDevice8::DrawPrimitive` vtable index.
+const IDX_DRAW_PRIMITIVE8: usize = 70;
+/// `IDirect3DDevice8::DrawPrimitiveUP` vtable index.
+const IDX_DRAW_PRIMITIVE_UP8: usize = 72;
+/// `IDirect3DDevice9::SetStreamSource` vtable index.
+const IDX_SET_STREAM_SOURCE: usize = 100;
+/// `IDirect3DDevice9::DrawPrimitive` vtable index.
+const IDX_DRAW_PRIMITIVE: usize = 81;
+/// `IDirect3DDevice9::DrawPrimitiveUP` vtable index.
+const IDX_DRAW_PRIMITIVE_UP: usize = 83;
+/// `IDirect3DVertexBuffer8/9::Lock` / `Unlock` vtable indices.
+const IDX_VB_LOCK: usize = 11;
+const IDX_VB_UNLOCK: usize = 12;
+
+/// `D3DLOCK_READONLY`.
+const D3DLOCK_READONLY: u32 = 0x10;
+
+/// Stride of the HUD vertices: `x, y, z, rhw` plus `diffuse, u, v`
+/// (`D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1`).
+const HUD_VERTEX_STRIDE: usize = 28;
+/// Largest HUD draw we move: 21 triangles = 63 vertices.
+const HUD_MAX_PRIMITIVES: u32 = 21;
+
+type FnDrawPrimitive8 = unsafe extern "system" fn(*mut c_void, u32, u32, u32) -> i32;
+type FnSetStream8 = unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32) -> i32;
+type FnSetStream9 = unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32, u32) -> i32;
+type FnDrawPrimitiveUP8 =
+    unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void, u32) -> i32;
+type FnVbLock = unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut u8, u32) -> i32;
+type FnVbUnlock = unsafe extern "system" fn(*mut c_void) -> i32;
+
+static REAL_DRAW_UP8: AtomicUsize = AtomicUsize::new(0);
+static REAL_SET_STREAM8: AtomicUsize = AtomicUsize::new(0);
+static REAL_DRAW8: AtomicUsize = AtomicUsize::new(0);
+static REAL_DRAW_UP9: AtomicUsize = AtomicUsize::new(0);
+static REAL_SET_STREAM9: AtomicUsize = AtomicUsize::new(0);
+static REAL_DRAW9: AtomicUsize = AtomicUsize::new(0);
+
+/// Vertex buffer bound to stream 0 by the last `SetStreamSource`.
+static STREAM0_VB: AtomicUsize = AtomicUsize::new(0);
+static STREAM0_STRIDE: AtomicU32 = AtomicU32::new(0);
+static STREAM0_OFFSET: AtomicU32 = AtomicU32::new(0);
+/// True once the Obscure 1 HUD fix is armed.
+static HUD_FIX: AtomicBool = AtomicBool::new(false);
+static HUD_SHIFTED: AtomicU32 = AtomicU32::new(0);
+
+/// Which device API the HUD fix is hooked into.
+#[derive(Clone, Copy)]
+struct HudApi {
+    set_stream: &'static AtomicUsize,
+    draw_up: &'static AtomicUsize,
+    d3d9: bool,
+}
+
+const HUD_API8: HudApi = HudApi {
+    set_stream: &REAL_SET_STREAM8,
+    draw_up: &REAL_DRAW_UP8,
+    d3d9: false,
+};
+const HUD_API9: HudApi = HudApi {
+    set_stream: &REAL_SET_STREAM9,
+    draw_up: &REAL_DRAW_UP9,
+    d3d9: true,
+};
+
+unsafe extern "system" fn set_stream_source8(
+    device: *mut c_void,
+    stream: u32,
+    data: *mut c_void,
+    stride: u32,
+) -> i32 {
+    let real = REAL_SET_STREAM8.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516;
+    }
+    if stream == 0 {
+        STREAM0_VB.store(data as usize, Ordering::Relaxed);
+        STREAM0_STRIDE.store(stride, Ordering::Relaxed);
+        STREAM0_OFFSET.store(0, Ordering::Relaxed);
+    }
+    let f: FnSetStream8 = std::mem::transmute(real);
+    f(device, stream, data, stride)
+}
+
+unsafe extern "system" fn set_stream_source9(
+    device: *mut c_void,
+    stream: u32,
+    data: *mut c_void,
+    offset: u32,
+    stride: u32,
+) -> i32 {
+    let real = REAL_SET_STREAM9.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516;
+    }
+    if stream == 0 {
+        STREAM0_VB.store(data as usize, Ordering::Relaxed);
+        STREAM0_STRIDE.store(stride, Ordering::Relaxed);
+        STREAM0_OFFSET.store(offset, Ordering::Relaxed);
+    }
+    let f: FnSetStream9 = std::mem::transmute(real);
+    f(device, stream, data, offset, stride)
+}
+
+/// Move a 2D HUD draw that hangs below the bottom edge back into the frame.
+///
+/// Obscure 1 places the two item slots (drawn as screen-space `XYZRHW`
+/// triangles) at `y ≈ height * 1.044`, so their lower third is clipped at any
+/// resolution. The vertices are copied into a temporary buffer with an offset
+/// and submitted through `DrawPrimitiveUP`, which leaves the game's own vertex
+/// buffer untouched. Only draws that actually overflow are affected, and only
+/// by the overflow amount, so every other element keeps its pixel position.
+unsafe fn hud_shift_draw(device: *mut c_void, start: u32, count: u32, api: HudApi) -> bool {
+    if !HUD_FIX.load(Ordering::Relaxed) {
+        return false;
+    }
+    let vb = STREAM0_VB.load(Ordering::Relaxed) as *mut c_void;
+    let stride = STREAM0_STRIDE.load(Ordering::Relaxed) as usize;
+    if vb.is_null() || stride != HUD_VERTEX_STRIDE {
+        return false;
+    }
+    let packed = BACK_BUFFER.load(Ordering::Relaxed);
+    let width = (packed >> 16) as f32;
+    let height = (packed & 0xFFFF) as f32;
+    if width < 16.0 || height < 16.0 {
+        return false;
+    }
+
+    let vtable = *(vb as *const usize);
+    if vtable == 0 {
+        return false;
+    }
+    let lock_ptr = *((vtable + IDX_VB_LOCK * std::mem::size_of::<usize>()) as *const usize);
+    let unlock_ptr = *((vtable + IDX_VB_UNLOCK * std::mem::size_of::<usize>()) as *const usize);
+    if lock_ptr == 0 || unlock_ptr == 0 {
+        return false;
+    }
+    let lock: FnVbLock = std::mem::transmute(lock_ptr);
+    let unlock: FnVbUnlock = std::mem::transmute(unlock_ptr);
+
+    let vertices = count * 3;
+    let stream_offset = STREAM0_OFFSET.load(Ordering::Relaxed) as usize;
+    let offset = stream_offset + start as usize * stride;
+    let bytes = vertices as usize * stride;
+    let mut data: *mut u8 = std::ptr::null_mut();
+    if lock(vb, offset as u32, bytes as u32, &mut data, D3DLOCK_READONLY) < 0 || data.is_null() {
+        return false;
+    }
+
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut sane = true;
+    for i in 0..vertices as usize {
+        let p = data.add(i * stride) as *const f32;
+        let x = *p;
+        let y = *p.add(1);
+        if !x.is_finite() || !y.is_finite() || x.abs() > 1.0e6 || y.abs() > 1.0e6 {
+            sane = false;
+            break;
+        }
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+
+    // A frame that already fits: nothing to do. The bounds also reject 3D
+    // geometry that happens to share the HUD stride.
+    let overflow = max_y - height;
+    let margin = (height / 90.0).max(4.0);
+    if !sane
+        || overflow <= 0.5
+        || overflow > height * 0.35
+        || min_y < -height * 0.2
+        || min_x < -width * 0.2
+        || max_x > width * 1.2
+    {
+        unlock(vb);
+        return false;
+    }
+
+    let mut copy = [0u8; HUD_VERTEX_STRIDE * 64];
+    let buffer = copy.as_mut_ptr();
+    std::ptr::copy_nonoverlapping(data, buffer, bytes);
+    unlock(vb);
+
+    let shift = overflow + margin;
+    for i in 0..vertices as usize {
+        let y = (buffer.add(i * stride) as *mut f32).add(1);
+        *y -= shift;
+    }
+
+    let real = api.draw_up.load(Ordering::Relaxed);
+    if real == 0 {
+        return false;
+    }
+    let f: FnDrawPrimitiveUP8 = std::mem::transmute(real);
+    let hr = f(device, 4, count, buffer as *const c_void, stride as u32);
+
+    // `DrawPrimitiveUP` can leave the temporary buffer bound to stream 0, so
+    // put the game's vertex buffer back before it issues the next draw.
+    let set_stream = api.set_stream.load(Ordering::Relaxed);
+    if set_stream != 0 {
+        if api.d3d9 {
+            let restore: FnSetStream9 = std::mem::transmute(set_stream);
+            restore(device, 0, vb, stream_offset as u32, stride as u32);
+        } else {
+            let restore: FnSetStream8 = std::mem::transmute(set_stream);
+            restore(device, 0, vb, stride as u32);
+        }
+    }
+
+    if hr >= 0 && HUD_SHIFTED.fetch_add(1, Ordering::Relaxed) < 2 {
+        log_line(format!(
+            "hud: 2D draw moved up {shift:.0} px (bottom {max_y:.0} -> {:.0}, frame height {height:.0})",
+            max_y - shift
+        ));
+    }
+    hr >= 0
+}
+
+unsafe extern "system" fn draw_primitive8(
+    device: *mut c_void,
+    prim: u32,
+    start: u32,
+    count: u32,
+) -> i32 {
+    if prim == 4
+        && count > 0
+        && count <= HUD_MAX_PRIMITIVES
+        && hud_shift_draw(device, start, count, HUD_API8)
+    {
+        return 0;
+    }
+    let real = REAL_DRAW8.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516;
+    }
+    let f: FnDrawPrimitive8 = std::mem::transmute(real);
+    f(device, prim, start, count)
+}
+
+unsafe extern "system" fn draw_primitive(
+    device: *mut c_void,
+    prim: u32,
+    start: u32,
+    count: u32,
+) -> i32 {
+    if prim == 4
+        && count > 0
+        && count <= HUD_MAX_PRIMITIVES
+        && hud_shift_draw(device, start, count, HUD_API9)
+    {
+        return 0;
+    }
+    let real = REAL_DRAW9.load(Ordering::Relaxed);
+    if real == 0 {
+        return -2005530516;
+    }
+    let f: FnDrawPrimitive8 = std::mem::transmute(real);
+    f(device, prim, start, count)
+}
+
+/// Hook the Direct3D 8 draws used by the Obscure 1 HUD.
+unsafe fn hook_hud8(device: *mut c_void) {
+    let vtable = *(device as *const usize);
+    replace_slot(
+        vtable,
+        IDX_SET_STREAM_SOURCE8,
+        set_stream_source8 as *const () as usize,
+        &REAL_SET_STREAM8,
+    );
+    replace_slot(
+        vtable,
+        IDX_DRAW_PRIMITIVE8,
+        draw_primitive8 as *const () as usize,
+        &REAL_DRAW8,
+    );
+    REAL_DRAW_UP8.store(
+        *((vtable + IDX_DRAW_PRIMITIVE_UP8 * std::mem::size_of::<usize>()) as *const usize),
+        Ordering::Relaxed,
+    );
+    STREAM0_VB.store(0, Ordering::Relaxed);
+    HUD_FIX.store(true, Ordering::Relaxed);
+}
+
+/// Hook the Direct3D 9 draws (native Direct3D 9 builds and the optional
+/// `d3d8.dll` wrapper used by Obscure 1).
+unsafe fn hook_hud9(device: *mut c_void) {
+    let vtable = *(device as *const usize);
+    replace_slot(
+        vtable,
+        IDX_SET_STREAM_SOURCE,
+        set_stream_source9 as *const () as usize,
+        &REAL_SET_STREAM9,
+    );
+    replace_slot(
+        vtable,
+        IDX_DRAW_PRIMITIVE,
+        draw_primitive as *const () as usize,
+        &REAL_DRAW9,
+    );
+    REAL_DRAW_UP9.store(
+        *((vtable + IDX_DRAW_PRIMITIVE_UP * std::mem::size_of::<usize>()) as *const usize),
+        Ordering::Relaxed,
+    );
+    STREAM0_VB.store(0, Ordering::Relaxed);
+    HUD_FIX.store(true, Ordering::Relaxed);
 }
 
 unsafe fn hook_viewport(device: *mut c_void) {
