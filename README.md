@@ -574,7 +574,9 @@ otherwise fine. The engine-native widescreen fix was measured separately and doe
 not cause it.
 
 The optional **D3D8 -> D3D9 wrapper** checkbox copies `d3d8to9` 1.9.2 by Patrick
-Mours (crosire) as `d3d8.dll` next to `Obscure.exe`. The wrapper converts the
+Mours (crosire) as `d3d8.dll` next to `Obscure.exe`. The checkbox is checked by
+default for the Direct3D 8 build of Obscure 1 (it can be unchecked to skip the
+wrapper). The wrapper converts the
 Direct3D 8 calls to Direct3D 9, which is what the Steam build already does
 natively. In-game present timing then stays at 60 fps (vsync) without sustained
 drops.

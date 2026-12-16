@@ -20,7 +20,7 @@ namespace ObscureModLoader
 {
     internal static class Program
     {
-        public const string Version = "v1.8.2";
+        public const string Version = "v2.3";
 
         [STAThread]
         private static int Main(string[] args)
@@ -1082,9 +1082,10 @@ namespace ObscureModLoader
             btnUninstall = MakeButton("Uninstall", S(58), S(374), S(166), S(36), false);
             btnUninstall.Font = MakeFont("Segoe UI", 13, FontStyle.Bold);
             btnUninstall.ForeColor = colErr;
+            btnUninstall.BackColor = Color.FromArgb(255, 58, 20, 22);
             btnUninstall.FlatAppearance.BorderColor = Color.FromArgb(255, 112, 38, 40);
-            btnUninstall.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 58, 20, 22);
-            btnUninstall.FlatAppearance.MouseDownBackColor = Color.FromArgb(255, 82, 24, 26);
+            btnUninstall.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 82, 24, 26);
+            btnUninstall.FlatAppearance.MouseDownBackColor = Color.FromArgb(255, 104, 28, 30);
 
             // WinForms paints the label of a disabled flat button in a tone
             // that disappears on this dark background; draw it again muted.
@@ -1487,7 +1488,9 @@ namespace ObscureModLoader
             {
                 syncedPath = path;
                 optWide = wideIni;
-                optWrap = wrapIni;
+                // The d3d8to9 wrapper is on by default whenever this build
+                // supports it; the user can still uncheck it manually.
+                optWrap = wrapAvailable;
                 optRemove = false;
             }
             if (!wideAvailable) optWide = false;

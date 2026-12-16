@@ -577,7 +577,9 @@ sala podia perder frames mesmo com o tempo de quadro normal. A correção nativa
 de widescreen foi medida separadamente e não é a causa.
 
 A caixa opcional **D3D8 -> D3D9 wrapper** copia o `d3d8to9` 1.9.2 de Patrick
-Mours (crosire) como `d3d8.dll` ao lado do `Obscure.exe`. O wrapper converte as
+Mours (crosire) como `d3d8.dll` ao lado do `Obscure.exe`. A caixa vem marcada
+por padrão na build Direct3D 8 do Obscure 1 (pode ser desmarcada para pular o
+wrapper). O wrapper converte as
 chamadas Direct3D 8 para Direct3D 9, que é o que a build da Steam já faz
 nativamente. A apresentação em jogo então fica em 60 fps (vsync) sem quedas
 sustentadas.
