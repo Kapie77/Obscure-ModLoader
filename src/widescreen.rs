@@ -210,7 +210,9 @@ static FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 // 2. pin the vertical FOV to the 4:3 reference (Hor+);
 // 3. recompute the horizontal FOV from the real aspect - this value also feeds
 //    the culling frustum, so props in the side bands are no longer culled;
-// 4. keep FMVs at 4:3 so prerendered video is not stretched.
+// 4. keep 4:3 FMVs at 4:3 so prerendered video is not stretched; the Steam
+//    startup splash (`mrs.bik`) fills the unlocked 16:9 screen instead of
+//    staying in the engine's 4:3-frame 16:9 band.
 //
 // The Steam build (Direct3D 9) and the retail executable (R.G. Mechanics / GOG,
 // Direct3D 8) each have their own verified site list. Every site is checked
@@ -679,10 +681,16 @@ fn build_o1_hfov_cave(page: usize, base: usize, steam: bool) -> Option<Vec<u8>> 
 }
 
 /// Build the Obscure 1 FMV cave. The engine passes a full-screen
-/// left/top/right/bottom rectangle to the video blit; the cave shrinks it to a
-/// centred 4:3 one: `W' = height * 4/3`, `left = (right - W') / 2`,
-/// `right = left + W'` (the original left is 0, so the right edge is also the
-/// frame width).
+/// left/top/right/bottom rectangle to the video blit; the cave shrinks 4:3
+/// videos to a centred 4:3 one: `W' = height * 4/3`,
+/// `left = (right - W') / 2`, `right = left + W'` (the original left is 0, so
+/// the right edge is also the frame width).
+///
+/// On the Steam build the engine gives movies marked `[esi+4] == 0x3c`
+/// (the startup logo splash) a centred 16:9 band inside the original 4:3
+/// frame. Once the frame is unlocked to the full 16:9 back buffer that band is
+/// the whole screen, so the cave widens that case to `(0, 0, right, bottom)`
+/// instead of pillarboxing it; the source proportions stay the same.
 fn build_o1_fmv_cave(page: usize, base: usize, steam: bool) -> Option<Vec<u8>> {
     let four_thirds = page + O1_DATA_FOUR_THIRDS;
     let half = page + O1_DATA_HALF_F32;
@@ -691,10 +699,25 @@ fn build_o1_fmv_cave(page: usize, base: usize, steam: bool) -> Option<Vec<u8>> {
     if steam {
         // Repeat the three instructions replaced at the call site.
         code.emit(&[0x50, 0x6A, 0x00, 0x8B, 0xCF]);
+
+        // cmp dword [esi+4], 0x3c; jne shrink
+        let shrink = code.label();
+        code.emit(&[0x83, 0x7E, 0x04, 0x3C]);
+        code.jcc_label(0x75, shrink);
+
+        // Full-frame 16:9 class: top was h/8 and bottom was 7h/8, so
+        // top + bottom = h. Clear top and add it to bottom.
+        code.emit(&[0x8B, 0x44, 0x24, 0x04]); // mov eax, [esp+4] (top)
+        code.emit(&[0xC7, 0x44, 0x24, 0x04, 0x00, 0x00, 0x00, 0x00]); // top = 0
+        code.emit(&[0x01, 0x44, 0x24, 0x0C]); // add [esp+0xC], eax
+        code.jmp_abs(base + O1_STEAM_RVA_FMV_RESUME);
+
+        code.bind(shrink);
     }
 
-    // W' = height * 4/3
+    // W' = (bottom - top) * 4/3
     code.emit(&[0xDB, 0x44, 0x24, 0x0C]); // fild dword [esp+0xC]
+    code.emit(&[0xDA, 0x64, 0x24, 0x04]); // fisub dword [esp+4]
     code.emit(&[0xD8, 0x0D]);
     code.emit_u32(four_thirds as u32);
 
@@ -1385,7 +1408,7 @@ pub fn report_engine() {
                 "retail (Obscure 2); Hor+ projection, square pixels; original implementation"
             }
             ENGINE_KIND_O1_STEAM => {
-                "Steam (Obscure 1); VFOV 4:3, wide HFOV/culling, FMV 4:3; original implementation"
+                "Steam (Obscure 1); VFOV 4:3, wide HFOV/culling, FMV 4:3, full-screen splash; original implementation"
             }
             ENGINE_KIND_O1_RETAIL => {
                 "retail R.G. Mechanics / GOG (Obscure 1); VFOV 4:3, wide HFOV/culling, FMV 4:3; original implementation"

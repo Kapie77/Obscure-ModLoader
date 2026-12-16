@@ -460,8 +460,8 @@ Obscure 2 builds use this approach.
 On Obscure 1 the Steam build unlocks its internal 3D frame to the back buffer;
 the R.G. Mechanics retail build (also shipped unchanged by GOG) already draws
 the frame at full width. Both pin the vertical FOV to the 4:3 reference,
-recompute the horizontal FOV from the real aspect, and keep pre-rendered videos
-at 4:3. Because the horizontal FOV also feeds the engine's culling frustum,
+recompute the horizontal FOV from the real aspect, and keep 4:3 pre-rendered
+videos at 4:3. Because the horizontal FOV also feeds the engine's culling frustum,
 props in the extra side bands are no longer culled — chairs, tables and doors
 stay visible instead of appearing only when the player walks up to them. The
 HUD, world-item markers and darkness overlay keep their normal size and
@@ -524,9 +524,14 @@ Notes:
   `VirtualAlloc`, so they do not rely on the executable loading at `0x400000`
   nor on a writable padding region inside the image;
 - on Obscure 1 the 3D scene fills the screen and the 2D HUD, item icons and
-  world-item markers keep their normal size and placement; room fades and
-  pre-rendered videos stay at 4:3. The US demo already renders Hor+ and is
-  unchanged by the option;
+  world-item markers keep their normal size and placement; room fades and 4:3
+  pre-rendered videos stay at 4:3. On the Steam build the startup logo splash
+  (`mrs.bik`) fills the screen: its source is a square 512x512 video that the
+  engine always stretches into a 16:9 band (the original 4:3 frame showed it as
+  a letterboxed band); with the frame unlocked to 16:9 the loader widens that
+  band to the whole screen, so the image keeps its original 16:9 proportions.
+  Obscure 2's splash is natively 1024x576 (16:9) and already fills the screen.
+  The US demo already renders Hor+ and is unchanged by the option;
 - on Obscure 2 Steam the world and the menus fill the screen and the HUD stays
   at its original 4:3 size. The cutscenes are separate 16:9 Bink videos and the
   patch does not touch the movie player: they already play full-screen before
@@ -877,17 +882,22 @@ recognised, each with its own byte-for-byte verified site list; only after a ful
 match are the patches written in memory. Steam uses four sites: unlock the
 internal 3D frame to the back buffer, pin the vertical FOV to 4/3, recompute the
 horizontal FOV from the real aspect (this value also feeds the culling frustum),
-and keep FMVs at 4:3. Retail uses three sites (its frame is already full width):
-the vertical-FOV multiply, the horizontal FOV and the FMV blit. Both builds
-generate the horizontal-FOV and FMV caves at startup into a `VirtualAlloc` page
-(`0x60000000` when free, otherwise the first reachable address), with the
+and keep 4:3 FMVs at 4:3. Retail uses three sites (its frame is already full
+width): the vertical-FOV multiply, the horizontal FOV and the FMV blit. Both
+builds generate the horizontal-FOV and FMV caves at startup into a `VirtualAlloc`
+page (`0x60000000` when free, otherwise the first reachable address), with the
 original addresses encoded as module-relative RVAs; nothing is written into
 executable padding. The Steam horizontal-FOV cave returns the two values the
 original `fld 0.5` left for its tail, and the retail one returns `H'/2`; both
 compute `H' = 2*atan(tan(H/2) * 0.75 * width/height)`. The FMV cave shrinks the
-movie rectangle to a centred 4:3 one (`W' = height * 4/3`), leaving the side
-bands black. The horizontal-FOV cave guards the renderer pointer and the frame
-height and falls back to the original 4:3 value when the engine is not ready.
+rectangle of 4:3 videos to a centred 4:3 one
+(`W' = (bottom - top) * 4/3`), leaving the side bands black. On Steam the cave
+also recognises the engine's `[esi+4] == 0x3c` movie class (the startup
+`mrs.bik` splash): the engine computes a centred 16:9 band for it inside its 4:3
+frame, so on the unlocked 16:9 back buffer the cave widens that case to the full
+frame instead of pillarboxing it. The horizontal-FOV cave guards the renderer
+pointer and the frame height and falls back to the original 4:3 value when the
+engine is not ready.
 The Obscure 2 Steam build has its own four-site
 profile that follows the same engine semantics: unlock the frame, pin the
 vertical FOV to 4/3, recompute the horizontal FOV and culling frustum, and scale
@@ -1060,7 +1070,8 @@ another game does nothing.
   culling; the Steam builds additionally unlock their internal frame; retail
   Obscure 2 becomes square-pixel without touching the VFOV), giving a true
   full-width picture. On Obscure 1 the HUD, item icons and world-item markers
-  keep their normal size and are not clipped, and pre-rendered videos stay 4:3;
+  keep their normal size and are not clipped, and 4:3 pre-rendered videos stay
+  4:3 while the Steam startup `mrs.bik` splash fills the screen;
   on Obscure 2 the HUD stays at its 4:3 reference size, while the cutscenes are
   separate 16:9 videos that the patch does not touch. Other builds fall back to
   the projection/viewport hook (Direct3D 9 IAT or the native Direct3D 8

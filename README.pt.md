@@ -463,7 +463,7 @@ No Obscure 1 a build da Steam libera o quadro 3D interno
 para o back buffer; a build de varejo da R.G. Mechanics (que o GOG traz sem
 alterações) já desenha o quadro em largura total. Nas duas o FOV vertical é
 travado na referência 4:3, o FOV horizontal é recalculado a partir do aspecto
-real e os vídeos pré-renderizados continuam em 4:3. Como o FOV horizontal também
+real e os vídeos pré-renderizados 4:3 continuam em 4:3. Como o FOV horizontal também
 alimenta o frustum de culling do motor, os objetos das faixas laterais deixam de
 ser descartados — cadeiras, mesas e portas permanecem visíveis em vez de
 aparecerem só quando o jogador se aproxima. O HUD, os marcadores de itens do
@@ -527,7 +527,13 @@ Observações:
   de uma região de padding gravável dentro da imagem;
 - no Obscure 1 a cena 3D preenche a tela e o HUD 2D, os ícones de itens e os
   marcadores de itens do cenário mantêm o tamanho e a posição normais; fades de
-  troca de sala e vídeos pré-renderizados ficam em 4:3. A demo americana já
+  troca de sala e vídeos pré-renderizados 4:3 ficam em 4:3. Na build Steam a
+  abertura com o logo (`mrs.bik`) preenche a tela: a origem é um vídeo quadrado
+  512x512 que o motor sempre estica numa faixa 16:9 (no quadro 4:3 original ele
+  aparecia como uma faixa com tarjas); com o quadro liberado para 16:9 o loader
+  alarga essa faixa para a tela inteira, mantendo as proporções 16:9 originais
+  da imagem. A abertura do Obscure 2 já é nativa 1024x576 (16:9) e preenche a
+  tela. A demo americana já
   renderiza Hor+; com a opção, o único ganho ali é o HUD de itens, cujos slots
   voltam para dentro do quadro;
 - no Obscure 2 Steam o mundo e os menus preenchem a tela e o HUD fica no tamanho
@@ -885,7 +891,7 @@ são reconhecidos, cada um com sua lista de pontos verificada byte a byte; só
 depois de bater tudo os patches são gravados na memória. A Steam usa quatro
 pontos: libera o quadro 3D interno para o back buffer, trava o FOV vertical em
 4/3, recalcula o FOV horizontal a partir do aspecto real (esse valor também
-alimenta o frustum de culling) e mantém os FMVs em 4:3. A de varejo usa três
+alimenta o frustum de culling) e mantém os FMVs 4:3 em 4:3. A de varejo usa três
 pontos (o quadro dela já é de largura total): o multiply do FOV vertical, o FOV
 horizontal e o blit do FMV. As duas builds montam as caves de FOV horizontal e
 FMV na inicialização numa página de `VirtualAlloc` (`0x60000000` quando livre,
@@ -894,8 +900,12 @@ como RVAs relativos ao módulo; nada é gravado em padding executável. A cave d
 FOV horizontal da Steam devolve os dois valores que o `fld 0.5` original deixava
 para a cauda, e a de varejo devolve `H'/2`; as duas calculam
 `H' = 2*atan(tan(H/2) * 0.75 * width/height)`. A cave do FMV encolhe o retângulo
-do vídeo para um 4:3 centralizado (`W' = height * 4/3`), deixando as faixas
-laterais pretas. A cave do FOV horizontal checa o ponteiro do renderer e a altura
+dos vídeos 4:3 para um 4:3 centralizado (`W' = (bottom - top) * 4/3`), deixando
+as faixas laterais pretas. Na Steam a cave também reconhece a classe de filme
+`[esi+4] == 0x3c` do motor (a abertura `mrs.bik`): o motor calcula para ela uma
+faixa 16:9 centralizada dentro do quadro 4:3, então no back buffer 16:9 liberado
+a cave alarga esse caso para o quadro inteiro em vez de pillar-boxar. A cave do
+FOV horizontal checa o ponteiro do renderer e a altura
 do quadro e volta ao valor 4:3 original quando o motor ainda não está pronto.
 A build Steam do Obscure 2 tem um perfil de quatro
 pontos que segue a mesma semântica do motor: libera o quadro, trava o FOV
@@ -1074,8 +1084,9 @@ outro jogo não faz nada.
   varejo do Obscure 2 o quadro vira pixel quadrado sem mexer no VFOV), dando uma
   imagem realmente de largura total.
   No Obscure 1 o HUD, os ícones de itens e os marcadores de itens do cenário
-  mantêm o tamanho normal e não são cortados, e os vídeos pré-renderizados ficam
-  em 4:3; no Obscure 2 o HUD fica no tamanho 4:3 de referência, enquanto as
+  mantêm o tamanho normal e não são cortados, e os vídeos pré-renderizados 4:3
+  ficam em 4:3 enquanto a abertura `mrs.bik` da Steam preenche a tela; no
+  Obscure 2 o HUD fica no tamanho 4:3 de referência, enquanto as
   cutscenes são vídeos 16:9 separados que o patch não altera. Outras builds
   caem no hook de projeção/viewport (IAT do Direct3D 9 ou o hook nativo de
   `Direct3DCreate8` no Direct3D 8), com a ressalva de culling do hook. A demo
