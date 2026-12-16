@@ -20,7 +20,7 @@ namespace ObscureModLoader
 {
     internal static class Program
     {
-        public const string Version = "v1.8.0";
+        public const string Version = "v1.8.1";
 
         [STAThread]
         private static int Main(string[] args)
@@ -937,19 +937,59 @@ namespace ObscureModLoader
         private readonly Button btnInstall;
         private readonly Button btnUninstall;
         private readonly Button btnMods;
-        private readonly CheckBox chkRemove;
-        private readonly CheckBox chkWide;
-        private readonly CheckBox chkWrap;
-        private readonly Button btnWrapToggle;
-        private readonly Label lblWrapInfo;
+        // The three options are drawn by the form itself: native CheckBox
+        // controls cannot be transparent over the artwork and paint their
+        // label black when disabled.
+        private readonly Rectangle removeZone;
+        private readonly Rectangle wideZone;
+        private readonly Rectangle wrapZone;
+        private readonly Rectangle wideInfoZone;
+        private readonly Rectangle wrapInfoZone;
+        private bool optRemove;
+        private bool optWide;
+        private bool optWrap;
+        private bool canWide;
+        private bool canWrap;
+        private bool canRemove;
+        private bool optionsEnabled = true;
+        /// <summary>Folder whose modloader.ini was loaded into the options;
+        /// used to tell "folder changed" from "user clicked the option".</summary>
+        private string syncedPath;
+        private bool hoverRemove;
+        private bool hoverWide;
+        private bool hoverWrap;
+        private bool hoverWideInfo;
+        private bool hoverWrapInfo;
         private readonly ToolTip tips;
         private Panel logPanel;
-        private bool wrapExpanded;
 
         private readonly Rectangle closeZone;
+        private readonly Rectangle minZone;
         private readonly Rectangle linkZone;
         private bool closeHover;
+        private bool minHover;
         private bool linkHover;
+
+        private const string WideTip =
+            "Hor+ camera for 16:9: keeps the vertical field\r\n" +
+            "of view and widens the horizontal one.\r\n" +
+            "Obscure 1 also gets its quick-item HUD moved\r\n" +
+            "back inside the frame.\r\n" +
+            "\r\n" +
+            "Unchecked: the 3D image stays stretched at\r\n" +
+            "16:9 and the game is left untouched.";
+
+        private const string WrapTip =
+            "Optional d3d8to9 (crosire, BSD 2-Clause).\r\n" +
+            "Converts this build's Direct3D 8 calls to\r\n" +
+            "Direct3D 9 and removes the stutter of the\r\n" +
+            "retail build.\r\n" +
+            "\r\n" +
+            "Unchecked: no d3d8.dll is installed (an\r\n" +
+            "existing one is removed) and the game keeps\r\n" +
+            "its native Direct3D 8 renderer. The Steam\r\n" +
+            "build already uses Direct3D 9, so this\r\n" +
+            "option never appears for it.";
 
         private string statusText = "";
         private Color statusColor;
@@ -1003,9 +1043,15 @@ namespace ObscureModLoader
             DoubleBuffered = true;
 
             closeZone = new Rectangle(S(852), S(14), S(30), S(30));
+            minZone = new Rectangle(S(816), S(14), S(30), S(30));
             linkZone = new Rectangle(S(56), S(520), S(330), S(24));
             pathPanelRect = new Rectangle(S(58), S(238), S(620), S(40));
-            logPanelRect = new Rectangle(S(58), S(414), S(784), S(100));
+            logPanelRect = new Rectangle(S(58), S(420), S(784), S(100));
+            removeZone = new Rectangle(S(238), S(381), S(392), S(22));
+            wideZone = new Rectangle(S(636), S(330), S(172), S(22));
+            wrapZone = new Rectangle(S(652), S(360), S(156), S(22));
+            wideInfoZone = new Rectangle(S(816), S(330), S(22), S(22));
+            wrapInfoZone = new Rectangle(S(816), S(360), S(22), S(22));
 
             background = LoadBackground(null);
             backgroundKind = null;
@@ -1030,100 +1076,25 @@ namespace ObscureModLoader
 
             btnBrowse = MakeButton("Browse...", S(686), S(238), S(112), S(40), false);
             btnBrowse.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
-            btnInstall = MakeButton("INSTALL", S(58), S(330), S(190), S(48), true);
-            btnUninstall = MakeButton("Uninstall", S(256), S(330), S(168), S(48), false);
-            btnMods = MakeButton("Open ~mods", S(432), S(330), S(160), S(48), false);
+            btnInstall = MakeButton("INSTALL", S(58), S(318), S(206), S(48), true);
+            btnMods = MakeButton("Open ~mods", S(274), S(318), S(164), S(48), false);
             btnMods.Font = MakeFont("Segoe UI", 13, FontStyle.Bold);
+            btnUninstall = MakeButton("Uninstall", S(58), S(374), S(166), S(36), false);
+            btnUninstall.Font = MakeFont("Segoe UI", 13, FontStyle.Bold);
+            btnUninstall.ForeColor = colErr;
+            btnUninstall.FlatAppearance.BorderColor = Color.FromArgb(255, 112, 38, 40);
+            btnUninstall.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 58, 20, 22);
+            btnUninstall.FlatAppearance.MouseDownBackColor = Color.FromArgb(255, 82, 24, 26);
 
-            chkRemove = new CheckBox();
-            chkRemove.Text = "also delete the ~mods folder (all mods)";
-            chkRemove.SetBounds(S(58), S(392), S(400), S(22));
-            chkRemove.FlatStyle = FlatStyle.Flat;
-            chkRemove.BackColor = colBg;
-            chkRemove.ForeColor = colMuted;
-            chkRemove.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
-            chkRemove.Cursor = Cursors.Hand;
-
-            chkWide = new CheckBox();
-            chkWide.Text = "Widescreen fix (16:9)";
-            chkWide.SetBounds(S(470), S(392), S(186), S(22));
-            chkWide.FlatStyle = FlatStyle.Flat;
-            chkWide.BackColor = colBg;
-            chkWide.ForeColor = colMuted;
-            chkWide.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
-            chkWide.Cursor = Cursors.Hand;
-
-            btnWrapToggle = new Button();
-            btnWrapToggle.FlatStyle = FlatStyle.Flat;
-            btnWrapToggle.FlatAppearance.BorderSize = 0;
-            btnWrapToggle.BackColor = colBg;
-            btnWrapToggle.SetBounds(S(656), S(389), S(26), S(26));
-            btnWrapToggle.Cursor = Cursors.Hand;
-            btnWrapToggle.TabStop = false;
-            btnWrapToggle.Text = "";
-            btnWrapToggle.Paint += delegate(object s, PaintEventArgs e)
-            {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                float cx = btnWrapToggle.Width / 2f;
-                float cy = btnWrapToggle.Height / 2f;
-                float r = S(4.5);
-                PointF[] tri;
-                if (wrapExpanded)
-                {
-                    tri = new PointF[] {
-                        new PointF(cx - r, cy - r / 2f),
-                        new PointF(cx + r, cy - r / 2f),
-                        new PointF(cx, cy + r) };
-                }
-                else
-                {
-                    tri = new PointF[] {
-                        new PointF(cx - r / 2f, cy - r),
-                        new PointF(cx - r / 2f, cy + r),
-                        new PointF(cx + r, cy) };
-                }
-                using (SolidBrush b = new SolidBrush(colMuted))
-                    e.Graphics.FillPolygon(b, tri);
-            };
-            btnWrapToggle.Click += delegate(object s, EventArgs e)
-            {
-                SetWrapExpanded(!wrapExpanded);
-            };
-
-            lblWrapInfo = new Label();
-            lblWrapInfo.SetBounds(S(684), S(391), S(22), S(22));
-            lblWrapInfo.BackColor = colBg;
-            lblWrapInfo.Cursor = Cursors.Help;
-            lblWrapInfo.Paint += delegate(object s, PaintEventArgs e)
-            {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                int w = lblWrapInfo.Width;
-                int h = lblWrapInfo.Height;
-                using (Pen p = new Pen(colDim, 1.2f))
-                    e.Graphics.DrawEllipse(p, 1f, 1f, w - 3f, h - 3f);
-                TextRenderer.DrawText(e.Graphics, "i", fontLabel,
-                    new Rectangle(0, 0, w, h), colDim,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            };
-
-            chkWrap = new CheckBox();
-            chkWrap.Text = "D3D8 -> D3D9 wrapper";
-            chkWrap.SetBounds(S(470), S(414), S(240), S(22));
-            chkWrap.FlatStyle = FlatStyle.Flat;
-            chkWrap.BackColor = colBg;
-            chkWrap.ForeColor = colMuted;
-            chkWrap.Font = MakeFont("Segoe UI", 12, FontStyle.Regular);
-            chkWrap.Cursor = Cursors.Hand;
+            // WinForms paints the label of a disabled flat button in a tone
+            // that disappears on this dark background; draw it again muted.
+            btnInstall.Paint += DimDisabledLabel;
+            btnUninstall.Paint += DimDisabledLabel;
+            btnMods.Paint += DimDisabledLabel;
 
             tips = new ToolTip();
-            const string wrapTip =
-                "Optional d3d8to9 (crosire, BSD 2-Clause): converts the " +
-                "Direct3D 8 calls of this build to Direct3D 9 and fixes the " +
-                "stutter of the retail build. It is not part of the " +
-                "widescreen fix and the Steam build does not need it.";
-            tips.SetToolTip(btnWrapToggle, wrapTip);
-            tips.SetToolTip(lblWrapInfo, wrapTip);
-            tips.SetToolTip(chkWrap, wrapTip);
+            tips.ShowAlways = true;
+            tips.AutoPopDelay = 20000;
 
             logPanel = new Panel();
             logPanel.SetBounds(logPanelRect.X, logPanelRect.Y, logPanelRect.Width, logPanelRect.Height);
@@ -1146,8 +1117,7 @@ namespace ObscureModLoader
             txtLog.SetBounds(S(9), S(7), S(766), S(84));
             logPanel.Controls.Add(txtLog);
 
-            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, chkRemove, chkWide, btnWrapToggle, lblWrapInfo, chkWrap, logPanel });
-            SetWrapExpanded(false);
+            Controls.AddRange(new Control[] { pathPanel, btnBrowse, btnInstall, btnUninstall, btnMods, logPanel });
 
             // Vista+ hint shown inside the empty path field (ignored on XP).
             Program.SendMessage(txtPath.Handle, 0x1501, (IntPtr)1,
@@ -1179,6 +1149,7 @@ namespace ObscureModLoader
             FormClosed += delegate(object s, FormClosedEventArgs e)
             {
                 if (background != null) background.Dispose();
+                tips.Dispose();
                 fontTitle.Dispose();
                 fontSubtitle.Dispose();
                 fontTag.Dispose();
@@ -1241,12 +1212,34 @@ namespace ObscureModLoader
             UpdateState();
 
             if (!string.IsNullOrEmpty(initialGame) && Installer.IsGameDir(initialGame))
-                SetLog("Game folder:\r\n" + initialGame + "\r\n\r\nClick INSTALL.");
+            {
+                bool already = Installer.FindFile(initialGame, "dinput8.dll") != null;
+                SetLog("Game folder:\r\n" + initialGame + "\r\n\r\n" +
+                    (already ? "Loader already installed. Uninstall removes it."
+                             : "Click INSTALL."));
+            }
             else
                 SetLog("Select the game folder: Browse..., drop it here, or paste the path.");
 
             if (!string.IsNullOrEmpty(screenshot))
                 SetupScreenshot(screenshot);
+        }
+
+        /// <summary>
+        /// The window has no caption, but it still needs the minimize box and
+        /// the system menu bits so the taskbar button can minimize and restore
+        /// it (a borderless form without them does nothing when minimized from
+        /// the taskbar).
+        /// </summary>
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.Style |= 0x00020000; // WS_MINIMIZEBOX
+                cp.Style |= 0x00080000; // WS_SYSMENU
+                return cp;
+            }
         }
 
         private int S(double value)
@@ -1368,6 +1361,29 @@ namespace ObscureModLoader
             using (SolidBrush statusBrush = new SolidBrush(statusColor))
                 g.DrawString(statusText, fontStatus, statusBrush, (float)S(58), (float)S(292));
 
+            DrawCheckRow(g, removeZone, "also delete the ~mods folder (all mods)",
+                optRemove, optionsEnabled && canRemove, fontSmall, colMuted, hoverRemove);
+            DrawCheckRow(g, wideZone, "Widescreen fix (16:9)",
+                optWide, optionsEnabled && canWide, fontSmall, colMuted, hoverWide);
+            DrawInfoIcon(g, wideInfoZone, hoverWideInfo);
+            if (canWrap)
+            {
+                DrawCheckRow(g, wrapZone, "D3D8 -> D3D9 wrapper",
+                    optWrap, optionsEnabled && canWrap, fontSmall, colDim, hoverWrap);
+                DrawInfoIcon(g, wrapInfoZone, hoverWrapInfo);
+            }
+
+            if (minHover)
+            {
+                using (SolidBrush hb = new SolidBrush(colGhostHov))
+                    g.FillRectangle(hb, minZone);
+            }
+            using (Pen mp = new Pen(minHover ? Color.White : colDim, 1.7f))
+            {
+                int my = minZone.Y + minZone.Height / 2;
+                g.DrawLine(mp, minZone.X + S(9), my, minZone.Right - S(9), my);
+            }
+
             if (closeHover)
             {
                 using (SolidBrush hb = new SolidBrush(Color.FromArgb(255, 120, 24, 26)))
@@ -1450,6 +1466,42 @@ namespace ObscureModLoader
             string path = txtPath.Text.Trim();
             bool hasExe = Installer.IsGameDir(path);
             bool installed = hasExe && Installer.FindFile(path, "dinput8.dll") != null;
+            string kind = GameKindOf(path);
+
+            bool wideAvailable = hasExe && kind != null && kind != "finalexam";
+            // The wrapper only makes sense for the Direct3D 8 builds of
+            // Obscure 1; the Steam build already imports D3D9.
+            bool wrapAvailable = hasExe && kind == "obscure1"
+                && Installer.UsesD3D8(Installer.GameExe(path));
+            canWide = wideAvailable;
+            canWrap = wrapAvailable;
+            canRemove = hasExe;
+
+            bool wideIni = wideAvailable && Installer.GetWidescreen(path);
+            bool wrapIni = wrapAvailable && Installer.IsWrapperInstalled(path);
+
+            // The options belong to the folder: load them when the folder
+            // changes (loading on every call would revert the click the user
+            // just made) and drop what the new game does not support.
+            if (path != syncedPath)
+            {
+                syncedPath = path;
+                optWide = wideIni;
+                optWrap = wrapIni;
+                optRemove = false;
+            }
+            if (!wideAvailable) optWide = false;
+            if (!wrapAvailable) optWrap = false;
+
+            // A different bundled dinput8.dll means this folder still has an
+            // older release: INSTALL stays available to update it.
+            bool outdated = installed && !LoaderIsCurrent(path);
+
+            // Installed with the options above: there is nothing left to do.
+            bool optionsChanged = installed
+                && ((wideAvailable && optWide != wideIni)
+                    || (wrapAvailable && optWrap != wrapIni));
+            bool dirty = outdated || optionsChanged;
 
             if (path.Length == 0)
             {
@@ -1460,6 +1512,16 @@ namespace ObscureModLoader
             {
                 statusText = "X Obscure.exe / Obscure2.exe / final_exam.exe was not found in that folder.";
                 statusColor = colErr;
+            }
+            else if (outdated)
+            {
+                statusText = "A newer loader build is available. Click INSTALL to update.";
+                statusColor = colGold;
+            }
+            else if (optionsChanged)
+            {
+                statusText = "Options changed. Click INSTALL to apply.";
+                statusColor = colGold;
             }
             else if (installed)
             {
@@ -1472,45 +1534,175 @@ namespace ObscureModLoader
                 statusColor = colGold;
             }
 
-            btnInstall.Enabled = hasExe;
+            btnInstall.Enabled = hasExe && (!installed || dirty);
             btnUninstall.Enabled = hasExe && installed;
             btnMods.Enabled = hasExe;
-            chkRemove.Enabled = hasExe;
 
-            string kind = GameKindOf(path);
-            bool wideAvailable = hasExe && kind != null && kind != "finalexam";
-            chkWide.Enabled = wideAvailable;
-            if (wideAvailable)
-            {
-                bool wide = Installer.GetWidescreen(path);
-                if (chkWide.Checked != wide) chkWide.Checked = wide;
-            }
-            else
-            {
-                chkWide.Checked = false;
-            }
-
-            // The wrapper only makes sense for the Direct3D 8 builds of
-            // Obscure 1; the Steam build already imports D3D9.
-            bool wrapAvailable = hasExe && kind == "obscure1"
-                && Installer.UsesD3D8(Installer.GameExe(path));
-            btnWrapToggle.Visible = wrapAvailable;
-            lblWrapInfo.Visible = wrapAvailable;
-            chkWrap.Enabled = wrapAvailable;
-            if (wrapAvailable)
-            {
-                bool have = Installer.IsWrapperInstalled(path);
-                if (chkWrap.Checked != have) chkWrap.Checked = have;
-                if (have) SetWrapExpanded(true);
-            }
-            else
-            {
-                chkWrap.Checked = false;
-                SetWrapExpanded(false);
-            }
-
+            ApplyTheme(kind);
             UpdateBackground(kind);
             Invalidate();
+        }
+
+        /// <summary>
+        /// INSTALL takes the colour of the selected game: Obscure 1 blue,
+        /// Obscure 2 purple, Final Exam green. Without a game it stays on the
+        /// default red.
+        /// </summary>
+        private void ApplyTheme(string kind)
+        {
+            Color baseColor = colAccent;
+            Color hover = colAccent2;
+            Color down = colAccentDk;
+            Color text = Color.White;
+            if (kind == "obscure1")
+            {
+                baseColor = Color.FromArgb(255, 52, 109, 180);
+                hover = Color.FromArgb(255, 70, 136, 214);
+                down = Color.FromArgb(255, 38, 84, 144);
+            }
+            else if (kind == "obscure2")
+            {
+                baseColor = Color.FromArgb(255, 122, 90, 206);
+                hover = Color.FromArgb(255, 146, 112, 232);
+                down = Color.FromArgb(255, 94, 63, 166);
+            }
+            else if (kind == "finalexam")
+            {
+                baseColor = Color.FromArgb(255, 8, 200, 136);
+                hover = Color.FromArgb(255, 32, 224, 162);
+                down = Color.FromArgb(255, 6, 160, 108);
+                // The green is bright: dark text reads better than white.
+                text = Color.FromArgb(255, 5, 26, 19);
+            }
+            btnInstall.BackColor = baseColor;
+            btnInstall.ForeColor = text;
+            btnInstall.FlatAppearance.MouseOverBackColor = hover;
+            btnInstall.FlatAppearance.MouseDownBackColor = down;
+
+            if (!btnInstall.Enabled)
+            {
+                // Disabled because the loader is already installed with these
+                // options: keep the shape but drop the colour, so it reads as
+                // "nothing to do" instead of "click me".
+                btnInstall.BackColor = colGhostHov;
+                btnInstall.ForeColor = colMuted;
+                btnInstall.FlatAppearance.MouseOverBackColor = colGhostHov;
+                btnInstall.FlatAppearance.MouseDownBackColor = colGhostHov;
+            }
+        }
+
+        /// <summary>
+        /// True when the installed dinput8.dll is the same build as the one
+        /// bundled with this installer.
+        /// </summary>
+        private static bool LoaderIsCurrent(string game)
+        {
+            try
+            {
+                string installed = Path.Combine(game, "dinput8.dll");
+                string bundled = Installer.FindLoaderDll();
+                return SameFile(installed, bundled);
+            }
+            catch
+            {
+                // If the bundled DLL cannot be found, the installer will fail
+                // later with a clear message; do not invent an update here.
+                return true;
+            }
+        }
+
+        private static bool SameFile(string a, string b)
+        {
+            try
+            {
+                byte[] x = File.ReadAllBytes(a);
+                byte[] y = File.ReadAllBytes(b);
+                if (x.Length != y.Length) return false;
+                for (int i = 0; i < x.Length; i++)
+                    if (x[i] != y[i]) return false;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Draws one option row: the box, the tick and the label. The form
+        /// paints it directly so it blends with the artwork and stays visible
+        /// when the option is unavailable.
+        /// </summary>
+        private void DrawCheckRow(Graphics g, Rectangle zone, string text, bool check,
+            bool enabled, Font font, Color textColor, bool hover)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int size = S(13);
+            int top = zone.Y + (zone.Height - size) / 2;
+            Rectangle box = new Rectangle(zone.X, top, size, size);
+            if (hover && enabled)
+            {
+                using (SolidBrush hb = new SolidBrush(Color.FromArgb(30, 255, 255, 255)))
+                    g.FillRectangle(hb, new Rectangle(zone.X - S(4), zone.Y,
+                        zone.Width + S(8), zone.Height));
+            }
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(200, 6, 7, 9)))
+                g.FillRectangle(fill, box);
+            Color edge = enabled
+                ? Color.FromArgb(255, 116, 120, 124)
+                : Color.FromArgb(255, 72, 76, 80);
+            using (Pen border = new Pen(edge, 1f))
+                g.DrawRectangle(border, box.X, box.Y, box.Width - 1, box.Height - 1);
+            if (check)
+            {
+                Color tick = enabled ? colGold : Color.FromArgb(255, 126, 108, 76);
+                using (Pen c = new Pen(tick, 1.8f))
+                {
+                    c.StartCap = LineCap.Round;
+                    c.EndCap = LineCap.Round;
+                    g.DrawLines(c, new PointF[]
+                    {
+                        new PointF(box.X + S(3), box.Y + S(6)),
+                        new PointF(box.X + S(5.5), box.Y + S(9)),
+                        new PointF(box.Right - S(3), box.Y + S(3.5))
+                    });
+                }
+            }
+            Rectangle textRect = new Rectangle(box.Right + S(6), zone.Y,
+                Math.Max(0, zone.Right - box.Right - S(6)), zone.Height);
+            TextRenderer.DrawText(g, text, font, textRect,
+                enabled ? textColor : colDim,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left |
+                TextFormatFlags.NoPrefix);
+        }
+
+        /// <summary>Small circled "i" used to show the option explanation.</summary>
+        private void DrawInfoIcon(Graphics g, Rectangle zone, bool hover)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float d = S(1.5);
+            Color col = hover ? colText : colMuted;
+            using (Pen p = new Pen(col, 1.2f))
+                g.DrawEllipse(p, zone.X + d, zone.Y + d,
+                    zone.Width - 2 * d - 1, zone.Height - 2 * d - 1);
+            int cx = zone.X + zone.Width / 2;
+            int cy = zone.Y + zone.Height / 2;
+            using (SolidBrush b = new SolidBrush(col))
+            {
+                g.FillRectangle(b, cx - S(1), cy - S(4), S(2), S(6));
+                g.FillRectangle(b, cx - S(1), cy - S(7), S(2), S(2));
+            }
+        }
+
+        private void DimDisabledLabel(object sender, PaintEventArgs e)
+        {
+            Button b = sender as Button;
+            if (b == null || b.Enabled) return;
+            Color c = b == btnUninstall
+                ? Color.FromArgb(255, 152, 106, 106)
+                : colMuted;
+            TextRenderer.DrawText(e.Graphics, b.Text, b.Font, b.ClientRectangle, c,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
         private void SetLog(string text)
@@ -1532,29 +1724,11 @@ namespace ObscureModLoader
             txtLog.SelectionLength = 0;
         }
 
-        /// <summary>
-        /// Collapse or reveal the optional Direct3D 8 wrapper below the
-        /// widescreen option. The wrapper row takes the space of the top of
-        /// the log panel, which moves down (and gets shorter) while open.
-        /// </summary>
-        private void SetWrapExpanded(bool expanded)
-        {
-            wrapExpanded = expanded;
-            btnWrapToggle.Invalidate();
-            chkWrap.Visible = expanded;
-
-            int logY = expanded ? 440 : 414;
-            int logH = expanded ? 74 : 100;
-            logPanelRect = new Rectangle(S(58), S(logY), S(784), S(logH));
-            logPanel.SetBounds(logPanelRect.X, logPanelRect.Y,
-                logPanelRect.Width, logPanelRect.Height);
-            txtLog.SetBounds(S(9), S(7), S(766), S(logH - 16));
-        }
-
         private void SetBusy(bool busy)
         {
-            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse, chkRemove, chkWide, chkWrap, btnWrapToggle })
+            foreach (Control c in new Control[] { btnInstall, btnUninstall, btnMods, btnBrowse })
                 c.Enabled = !busy;
+            optionsEnabled = !busy;
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
             if (busy)
             {
@@ -1570,9 +1744,9 @@ namespace ObscureModLoader
             string path = Installer.TrimDir(txtPath.Text);
             if (!Installer.IsGameDir(path)) return;
 
-            bool removeMods = chkRemove.Checked;
-            bool widescreen = chkWide.Checked;
-            bool wrapper = chkWrap.Enabled && chkWrap.Checked;
+            bool removeMods = optRemove;
+            bool widescreen = optWide;
+            bool wrapper = canWrap && optWrap;
             if (!install && removeMods)
             {
                 DialogResult answer = MessageBox.Show(
@@ -1621,6 +1795,7 @@ namespace ObscureModLoader
                     statusColor = colErr;
                 }
                 SetBusy(false);
+                syncedPath = null;
                 UpdateState();
             }
         }
@@ -1679,21 +1854,77 @@ namespace ObscureModLoader
 
         private void FormMouseMove(object sender, MouseEventArgs e)
         {
-            bool c = closeZone.Contains(e.Location);
-            bool l = linkZone.Contains(e.Location);
-            if (c != closeHover || l != linkHover)
+            Point p = e.Location;
+            bool c = closeZone.Contains(p);
+            bool m = minZone.Contains(p);
+            bool l = linkZone.Contains(p);
+            bool r = optionsEnabled && canRemove && removeZone.Contains(p);
+            bool w = optionsEnabled && canWide && wideZone.Contains(p);
+            bool wp = optionsEnabled && canWrap && wrapZone.Contains(p);
+            bool wi = wideInfoZone.Contains(p);
+            bool wpi = canWrap && wrapInfoZone.Contains(p);
+
+            if (wi != hoverWideInfo)
+            {
+                if (wi)
+                    tips.Show(WideTip, this,
+                        Math.Max(S(8), wideInfoZone.X - S(300)),
+                        wideInfoZone.Bottom + S(4), 15000);
+                else tips.Hide(this);
+            }
+            if (wpi != hoverWrapInfo)
+            {
+                if (wpi)
+                    tips.Show(WrapTip, this,
+                        Math.Max(S(8), wrapInfoZone.X - S(310)),
+                        wrapInfoZone.Bottom + S(4), 15000);
+                else tips.Hide(this);
+            }
+
+            if (c != closeHover || m != minHover || l != linkHover || r != hoverRemove
+                || w != hoverWide || wp != hoverWrap || wi != hoverWideInfo
+                || wpi != hoverWrapInfo)
             {
                 closeHover = c;
+                minHover = m;
                 linkHover = l;
+                hoverRemove = r;
+                hoverWide = w;
+                hoverWrap = wp;
+                hoverWideInfo = wi;
+                hoverWrapInfo = wpi;
                 Invalidate();
             }
-            Cursor = (c || l) ? Cursors.Hand : Cursors.Default;
+            Cursor = (wi || wpi) ? Cursors.Help
+                : (c || m || l || r || w || wp) ? Cursors.Hand : Cursors.Default;
         }
 
         private void FormMouseDown(object sender, MouseEventArgs e)
         {
             if (closeZone.Contains(e.Location)) { Close(); return; }
+            if (minZone.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
             if (linkZone.Contains(e.Location)) { Process.Start("https://github.com/Kapie77/Obscure-ModLoader"); return; }
+            if (optionsEnabled)
+            {
+                if (canRemove && removeZone.Contains(e.Location))
+                {
+                    optRemove = !optRemove;
+                    UpdateState();
+                    return;
+                }
+                if (canWide && wideZone.Contains(e.Location))
+                {
+                    optWide = !optWide;
+                    UpdateState();
+                    return;
+                }
+                if (canWrap && wrapZone.Contains(e.Location))
+                {
+                    optWrap = !optWrap;
+                    UpdateState();
+                    return;
+                }
+            }
             if (e.Button == MouseButtons.Left)
             {
                 Program.ReleaseCapture();
@@ -1703,9 +1934,6 @@ namespace ObscureModLoader
 
         private void SetupScreenshot(string file)
         {
-            // The documentation screenshot shows the expanded wrapper option.
-            if (chkWrap.Enabled) SetWrapExpanded(true);
-
             System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
             timer.Interval = 900;
             timer.Tick += delegate(object s, EventArgs e)

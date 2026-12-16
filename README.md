@@ -88,22 +88,28 @@ Double-click **`ObscureModLoader.exe`** (release ZIP or repository).
   Obscure 2;
 - the background changes with the selected folder: `default.png` while nothing
   is selected, then the artwork of Obscure 1, Obscure 2 or Final Exam;
-- **INSTALL** copies `dinput8.dll` and creates `~mods`;
+- **INSTALL** copies `dinput8.dll` and creates `~mods`; it takes the colour of
+  the selected game (Obscure 1 blue, Obscure 2 purple, Final Exam green). When
+  the loader is already installed and matches the bundled build, the button is
+  disabled; if the release ZIP carries a newer `dinput8.dll`, it turns back on
+  so the folder can be updated;
 - **Widescreen fix (16:9)** enables the optional Hor+ projection fix for
   Obscure 1 (Steam, GOG, Russian retail, R.G. Mechanics retail and the US demo)
   and for Obscure 2 (Steam and R.G. Mechanics retail). It is off by default and
   disabled for Final Exam (see the
-  [widescreen notes](#widescreen-169));
-- the arrow next to it expands the optional **D3D8 -> D3D9 wrapper**, placed
-  below the widescreen option and only shown for the Direct3D 8 build of
-  Obscure 1. It installs `d3d8to9` (crosire, BSD 2-Clause) to remove the
-  stutter of the legacy `d3d8thk` path on modern Windows. It is not needed for
-  the widescreen fix (see the
-  [wrapper notes](#stutter-on-the-direct3d-8-retail-build)) and is greyed out
-  for the Steam build, which already imports Direct3D 9. The small **i** icon
-  explains it on hover;
-- **Uninstall** removes the DLL and keeps `~mods` (tick the checkbox to delete
-  the mods too);
+  [widescreen notes](#widescreen-169)). Changing it after installation
+  re-enables INSTALL, so the new setting can be applied;
+- the optional **D3D8 -> D3D9 wrapper** is indented right below the widescreen
+  option (it is an extra for the same builds, not a second fix) and only shown
+  for the Direct3D 8 build of Obscure 1. It installs `d3d8to9` (crosire, BSD
+  2-Clause) to remove the stutter of the legacy `d3d8thk` path on modern
+  Windows. Unchecked, no `d3d8.dll` is installed (an existing one is removed)
+  and the game keeps its native Direct3D 8 renderer; it is not needed for the
+  widescreen fix (see the
+  [wrapper notes](#stutter-on-the-direct3d-8-retail-build)). The small **i**
+  icons explain each option on hover;
+- **Uninstall** (red) removes the DLL and keeps `~mods`; the checkbox next to
+  it also deletes `~mods` and every installed mod;
 - **Open ~mods** opens the mods folder.
 
 Windows asks for administrator permission when the game is inside
@@ -851,7 +857,10 @@ loader also patches the IAT of `binkw32.dll!BinkOpen`:
 2. when Bink receives a *handle*, the loader asks for the current position
    (`SetFilePointer(..., FILE_CURRENT)`) and finds out which `.bik` it is;
 3. if some mod has that `.bik`, Bink is called with the **path** of the mod file
-   (handle flags removed) instead of the `.hvp` handle.
+   instead of the `.hvp` handle. Only the handle bit (`0x800000`) is cleared: the
+   `0x4000` bit means "keep the sound-track list selected by
+   `BinkSetSoundTrack`", and dropping it made Bink reset the list to track id 0,
+   which matched nothing and left the replacement video silent.
 
 If nothing matches, the original handle is passed through — the archive's video
 plays normally. With `videos = 0` the Bink hook is not installed at all.

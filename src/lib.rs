@@ -2177,7 +2177,7 @@ unsafe extern "system" fn bink_open(name: *const u8, flags: u32) -> *mut c_void 
     if flags & 0x0080_0000 != 0 {
         return bink_open_handle(f, name as *mut c_void, flags);
     }
-    // 0x4000: `name` points at an in-memory Bink buffer.
+    // 0x4000: "keep the sound-track list" (name-based open); nothing to do.
     if flags & 0x0000_4000 != 0 {
         return f(name, flags);
     }
@@ -2258,8 +2258,14 @@ unsafe fn bink_open_handle(
         ctx.log_line(format!("[{n}] mod: {key}  ->  {shown}  (video)"));
     }
     drop(ctx);
-    // Strip the handle/memory bits: Bink must open this one by name.
-    f(path.as_ptr() as *const u8, flags & !0x0080_4000)
+    // Strip only the handle bit (0x800000): Bink must open this one by name.
+    //
+    // 0x4000 must stay: in BinkOpen it means "keep the sound-track list set by
+    // BinkSetSoundTrack" (without it Bink resets the list to a single track with
+    // id 0, which matches nothing and leaves the video silent). The engine calls
+    // BinkSetSoundTrack with the language track id (10, 20, ... for the opening)
+    // right before BinkOpen, so dropping the bit muted every mod video.
+    f(path.as_ptr() as *const u8, flags & !0x0080_0000)
 }
 
 fn wide(s: &str) -> Vec<u16> {
